@@ -18,6 +18,8 @@ export {
   type ChannelStateExpectation,
 } from "./expect";
 export { subscribePayments, type PaymentWatcher } from "../lib/fiber/subscribe";
+export { chainSpec, type BrowserHost, type BrowserNodeSetup } from "../lib/fiber/browser";
+export type { LockScript, UdtScript } from "../lib/ckb/chain";
 export type {
   ClosedChannel,
   CreatedInvoice,

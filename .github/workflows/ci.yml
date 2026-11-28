@@ -116,6 +116,7 @@ jobs:
         with:
           fnn-version: ${{ matrix.fnn }}
           prepare-only: "true"
+      - run: npx playwright install --with-deps chromium
       - run: npm run test:integration
         env:
           FIBER_LAB_FNN_VERSION: ${{ matrix.fnn }}

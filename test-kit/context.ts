@@ -1,4 +1,13 @@
+import type { LockScript, UdtScript } from "../lib/ckb/chain";
 import { loadConfig, type GlobalConfig } from "../lib/config";
+import {
+  browserAccount,
+  browserNodeSetup,
+  startBrowserHost,
+  wsAddress,
+  type BrowserHost,
+  type BrowserNodeSetup,
+} from "../lib/fiber/browser";
 import { reset as resetRun } from "../lib/docker/orchestrator";
 import { FiberClient } from "../lib/fiber/client";
 import { subscribePayments, type PaymentWatcher } from "../lib/fiber/subscribe";
@@ -75,6 +84,20 @@ export interface ScenarioContext {
   balances(node: string, options?: { peer?: string; asset?: Asset }): Promise<ChannelBalances>;
   /** What the node's default lock owns on-chain, in shannon. */
   onchainCapacity(node: string): Promise<bigint>;
+  /** Mine until `probe` returns a value: what a browser node's channel needs, since nothing else
+   *  moves the chain in manual mode. */
+  mineUntil<T>(probe: () => Promise<T | null | undefined>, options?: { label?: string; timeoutMs?: number }): Promise<T>;
+  /** The run's one RUSD. Every node, and every browser account, holds this same token. */
+  readonly rusd: UdtScript;
+  /** Issue RUSD to a node, or to any lock such as a browser account's. */
+  mintRusd(to: string | LockScript, amount: number | bigint): Promise<{ txHash: string }>;
+  /** A node's P2P listener as a browser on this machine dials it, over WebSocket. */
+  wsAddress(node: string): string;
+  /** Serve a page a browser Fiber node can run in, with fiber-js and the run's CKB RPC on its origin. */
+  startBrowserHost(options: { fiberJsDir: string; port?: number }): Promise<BrowserHost>;
+  /** Everything `Fiber.start` needs for a browser node on this run, funded from a devnet account no
+   *  node uses. */
+  browserNode(options: { ckbRpcUrl: string; account?: number }): BrowserNodeSetup;
   reset(): Promise<void>;
 }
 
@@ -147,6 +170,26 @@ export async function setupScenario(
       );
     },
     onchainCapacity: (node) => runtime.capacityOf(node),
+    mineUntil: (probe, opts = {}) =>
+      runtime.chain.mineUntil(probe, {
+        label: opts.label ?? "the condition",
+        timeoutMs: opts.timeoutMs ?? config.pollTimeoutMs,
+        probeIntervalMs: config.pollIntervalMs,
+      }),
+    rusd: runtime.udtScript,
+    mintRusd: async (to, amount) => {
+      const lock = typeof to === "string" ? runtime.lockOf(to) : to;
+      const { txHash } = await runtime.mintUdt(lock, BigInt(amount), typeof to === "string" ? to : undefined);
+      return { txHash };
+    },
+    wsAddress: (node) => {
+      const port = store.data.nodes.find((n) => n.name === node)?.p2pPort;
+      if (port === undefined || port === null) throw new Error(`"${node}" has no P2P port mapped to the host`);
+      return wsAddress(runtime.announcedAddress(node), port);
+    },
+    startBrowserHost: (opts) => startBrowserHost({ ckbEndpoint: up.ckbEndpoint, ...opts }),
+    browserNode: ({ ckbRpcUrl, account = 0 }) =>
+      browserNodeSetup({ facts: runtime.genesis, ckbRpcUrl, account: browserAccount(account, scenario.nodes.length) }),
     reset: async () => {
       // Flush first: a write still pending after the reset would restore the old status.
       await store.save();
