@@ -106,7 +106,13 @@ Payment dùng keysend (`target_pubkey` + `amount`) trừ khi scenario tạo invo
 - **Topology:** alice → bob (1 kênh **UDT/RUSD**, capacity 10000 đơn vị token).
 - **Seed:** alice trả bob 100 RUSD (sUDT).
 - **Expect:** `status: succeeded`.
-- **Kết quả thật:** seeder tự **mint sUDT** cho alice (owner = lock hash key genesis) qua @ckb-ccc → mở kênh với `funding_udt_type_script` → `send_payment` kèm `udt_type_script` (đơn vị token, KHÔNG ×1e8) → **Success** (E8-4). `RUSD` ↔ script `simple_udt` code_hash `0xe1e354…` (hash_type data), FNN nhận diện qua `ckb.udt_whitelist`.
+- **Kết quả thật:** seeder tự **mint sUDT** cho alice qua @ckb-ccc, người phát hành là **faucet** của dev chain (args = lock hash của faucet), nên mọi node trong run giữ cùng một RUSD → mở kênh với `funding_udt_type_script` → `send_payment` kèm `udt_type_script` (đơn vị token, KHÔNG ×1e8) → **Success** (E8-4). `RUSD` ↔ script `simple_udt` (hash_type data) do giao dịch deploy ở bước `chain_ready` tạo ra, FNN nhận diện qua `ckb.udt_whitelist`.
+
+### `rusd-two-hop`
+- **Topology:** alice → bob và bob → charlie, cả hai kênh **UDT/RUSD** 10000 đơn vị, do hai node khác nhau mở.
+- **Seed:** alice trả charlie 100 RUSD, định tuyến qua bob.
+- **Expect:** `status: succeeded`, `routeHops: 1`.
+- **Kết quả thật (2026-11-28, FNN 0.9.1):** **Success**. Hai lần `mint_udt` (cho alice và bob) cùng một script. Trước thay đổi này mỗi node tự phát hành token riêng (args = lock hash của chính node), nên hai kênh mang hai token khác nhau và thanh toán nhiều hop không tìm được đường.
 
 ### `hold-invoice-settle`
 - **Topology:** member → hub → organizer (mỗi kênh 1000 CKB).

@@ -134,10 +134,23 @@ was a real one, not an assumption about what Fiber's error might look like.
 **Why a self-built CKB devnet instead of a shared testnet.** Determinism requires control over
 every account, every balance, and every block. A shared devnet or public testnet cannot
 guarantee that a channel has exactly the outbound balance a scenario needs, or that a peer
-can be forced offline at the exact moment a payment is in flight. Each `up` bakes its own CKB
+can be forced offline at the exact moment a payment is in flight. Each `up` builds its own CKB
 genesis, funds accounts directly from it, and runs on an isolated Docker network named after
 its run-id, so two runs of the same scenario never interfere with each other and always start
 from the same state.
+
+**Why the Fiber contracts are deployed by a transaction, not baked into genesis.** A browser Fiber
+node (fiber-js, compiled to wasm) builds genesis from the chain spec it is handed as a string, and
+cannot read files. A chain spec that loads contract binaries from disk therefore gives it a genesis
+that is not the lab's, and it never starts. So the genesis holds only CKB's bundled cells and the
+funded accounts, and `up` deploys `auth`, `funding-lock`, `commitment-lock` and `simple_udt` in one
+transaction from the dev-chain faucet, as a testnet does. Every node is told where they are through
+`fiber.scripts`. The deployed cells sit under a lock nobody can sign for.
+
+**Why there is one RUSD per run.** Every RUSD in a run is issued by the faucet, so a token minted to
+one node is the same token as one minted to another, and a RUSD payment can cross more than one
+channel. When each node issued its own, two channels opened by different nodes carried two
+different tokens and a multi-hop RUSD payment found no route.
 
 **Why the lab mines the blocks itself.** No miner runs in the devnet by default. Blocks exist only
 when the lab asks for them through `generate_block`, which is the approach FNN's own end-to-end
@@ -168,8 +181,9 @@ reference below for the full classification table.
 - Node.js 20.6 or later.
 - Enough local resources to run one CKB devnet plus the scenario's FNN nodes per active
   scenario. Scenarios do not share containers with each other. Three nodes is the comfortable
-  size; up to five are allowed by default, a project can raise that to six, and a scenario above
-  three prints a warning.
+  size; up to five are allowed by default, a project can raise that to fourteen (the accounts genesis
+  funds), and a scenario above three prints a warning. Eight nodes take about three minutes to come
+  up and need roughly 1 GB of memory.
 
 `fiber-lab doctor` checks all of this and says what is missing.
 
@@ -239,8 +253,8 @@ Jest suite can drive the lab through the CLI, as below.
 ### From any other language
 
 Everything a test needs is a CLI command that prints JSON. `fiber-lab up <scenario> --json` returns an
-`environment` object with each node's RPC endpoint, pubkey and funded key, and the CKB endpoint and
-genesis hashes. `fiber-lab env` prints the same again, as JSON or `KEY=value` lines. Your test then
+`environment` object with each node's RPC endpoint, pubkey, funded key and WebSocket address, the CKB
+endpoint, the deployed contracts and the run's RUSD. `fiber-lab env` prints the same again, as JSON or `KEY=value` lines. Your test then
 talks to the nodes over JSON-RPC, and forces states through `fiber-lab node`, `peer`, `chain` and
 `channel`, each of which lands in the run-log.
 
@@ -261,6 +275,45 @@ channels:
 chain:
   mining: auto
 ```
+
+### From a browser Fiber node
+
+A browser node (`@nervosnetwork/fiber-js`) can join a run as a peer of the lab's nodes, funded from a
+devnet account no node uses. The lab gives it a page to run in, the config and chain spec to start
+with, and each node's address as seen from the host over WebSocket. Fiber-js must be the same release
+as the FNN the lab runs.
+
+```typescript
+import { createRequire } from "node:module";
+import { dirname } from "node:path";
+import { chromium } from "playwright";
+import { setupScenario } from "fiber-test-lab/test-kit";
+
+const ctx = await setupScenario({ name: "browser-peer", nodes: ["alice"] });
+const host = await ctx.startBrowserHost({
+  fiberJsDir: dirname(createRequire(import.meta.url).resolve("@nervosnetwork/fiber-js")),
+});
+const node = ctx.browserNode({ ckbRpcUrl: host.ckbRpcUrl }); // config, chainSpec, keys, lock
+await ctx.mintRusd(node.lock, 1_000_000); // optional: RUSD for a UDT channel
+
+const page = await (await chromium.launch()).newPage();
+await page.goto(host.url);
+// In the page: import("/fiber-js/index.js"), then
+//   new Fiber().start(node.config, node.fiberSecretKey, node.ckbSecretKey, node.chainSpec, "info", "/prefix")
+// and connect_peer({ address: ctx.wsAddress("alice") }).
+// Nothing mines on its own in manual mode, so wait for the browser's channel with ctx.mineUntil.
+```
+
+- `startBrowserHost` serves a cross-origin-isolated page on `127.0.0.1` (fiber-js needs
+  `SharedArrayBuffer`), fiber-js under `/fiber-js/`, and the run's CKB RPC at `/ckb`, so the node
+  reaches CKB from its own origin without CORS.
+- `browserNode({ account })` takes funded accounts from the end of the pool, so it never shares a key
+  with a node; account 0 is the last one.
+- `wsAddress(node)` is `/ip4/127.0.0.1/tcp/<mapped P2P port>/ws/p2p/<peer id>`. FNN serves
+  WebSocket on its P2P port. The port changes when a node restarts, and `fiber-lab env` prints it as
+  `wsAddress` (`FIBER_LAB_NODE_<NAME>_WS`).
+- `test/browser-node.test.ts` is a complete example: a node in headless Chromium opens a CKB and a
+  RUSD channel to a lab node and pays an invoice over each.
 
 ### Configuration
 
@@ -293,7 +346,7 @@ version, results should be re-verified before being trusted.
 | CKB devnet image | nervos/ckb v0.207.0 |
 | Node.js | 20.6 or later |
 
-All 16 built-in scenarios pass on each FNN release the package is published for:
+All 17 built-in scenarios pass on each FNN release the package is published for:
 
 | FNN | Package | Install |
 |---|---|---|
@@ -705,6 +758,7 @@ without a file path.
 | `two-hop-route` | alice, bob, charlie | succeeded, routeHops: 1 | A payment routed through one intermediary. Verified by a non-zero routing fee. |
 | `round-trip` | alice, bob | succeeded | Two payments over the same channel in opposite directions. |
 | `multi-asset` | alice, bob | succeeded | A payment in RUSD (sUDT) over a UDT-funded channel; the seeder mints the token before opening the channel. |
+| `rusd-two-hop` | alice, bob, charlie | succeeded, routeHops: 1 | A RUSD payment routed through Bob, over two UDT channels opened by different nodes: every node holds the run's one RUSD. |
 | `insufficient-capacity` | alice, bob | failed, reason: insufficient_outbound | A payment larger than the sender's outbound balance. |
 | `channel-drain` | alice, bob | failed, reason: insufficient_outbound | Five payments in sequence; the first four succeed and deplete outbound liquidity until the fifth fails. |
 | `two-hop-bottleneck` | alice, bob, charlie | failed, reason: no_route_found | The intermediary hop's channel capacity is too small to forward the payment. |
@@ -910,6 +964,12 @@ interface ScenarioContext {
   advanceEpochs(epochs: number): Promise<bigint>;
   balances(node: string, options?: { peer?: string; asset?: Asset }): Promise<ChannelBalances>;
   onchainCapacity(node: string): Promise<bigint>;
+  mineUntil<T>(probe: () => Promise<T | null | undefined>, options?: { label?: string; timeoutMs?: number }): Promise<T>;
+  readonly rusd: UdtScript;
+  mintRusd(to: string | LockScript, amount: number | bigint): Promise<{ txHash: string }>;
+  wsAddress(node: string): string;
+  startBrowserHost(options: { fiberJsDir: string; port?: number }): Promise<BrowserHost>;
+  browserNode(options: { ckbRpcUrl: string; account?: number }): BrowserNodeSetup;
   reset(): Promise<void>;
 }
 ```
@@ -954,6 +1014,11 @@ interface ScenarioContext {
   the seed actions of those names. A restarted node gets a new host port; `endpoints` follows it.
 - `mine`, `advanceEpochs` -- move the chain and return the new tip.
 - `balances`, `onchainCapacity` -- read current balances, in base units.
+- `mineUntil` -- mines until `probe` returns a value, for anything the lab does not wait for itself,
+  such as a channel a browser node opens.
+- `rusd`, `mintRusd` -- the run's one RUSD script, and issuing it to a node or to any lock.
+- `wsAddress`, `startBrowserHost`, `browserNode` -- run a browser Fiber node against the lab (see
+  [From a browser Fiber node](#from-a-browser-fiber-node)).
 - `reset()` -- tears down every Docker resource for this run. Does not delete the run-log file.
 
 ### expectPaymentSucceeds
