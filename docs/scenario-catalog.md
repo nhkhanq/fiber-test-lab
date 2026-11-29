@@ -6,7 +6,7 @@ Danh mục scenario của Fiber Test Lab kèm **kết quả verify thật** và 
 
 | Thành phần | Version | Ghi chú |
 |---|---|---|
-| FNN (Fiber Network Node) | **0.9.1** (`9a561b3`, 2026-09-10) | `fiber-lab.config.ts` → `fnnVersion` (`FIBER_LAB_FNN_VERSION` ghi đè); fiber-scripts lấy từ cùng tag, giống hệt 0.8.0 |
+| FNN (Fiber Network Node) | **0.10.1** (`d9b6bbd`, 2026-11-13) | `fiber-lab.config.ts` → `fnnVersion` (`FIBER_LAB_FNN_VERSION` ghi đè); fiber-scripts lấy từ cùng tag, giống hệt 0.8.0 |
 | `@ckb-ccc/core` | `0.0.0-canary-20260330023358` | pin cứng trong `package.json` |
 | `@ckb-ccc/fiber` | `0.0.0-canary-20260330023358` | pin cứng trong `package.json` |
 | CKB (devnet) | **v0.207.0** (`nervos/ckb`) | khớp genesis offckb 0.4.7 |
@@ -14,9 +14,10 @@ Danh mục scenario của Fiber Test Lab kèm **kết quả verify thật** và 
 
 ### Các bản FNN đã verify
 
-| FNN | Package | Kết quả 16 scenario |
+| FNN | Package | Kết quả scenario |
 |---|---|---|
-| 0.9.1 | `fiber-test-lab@1.2.0` (`latest`) | Đạt 16/16 trên máy local và CI |
+| 0.10.1 | `fiber-test-lab@1.3.0` (`latest`) | Đạt 17/17 scenario và 33/33 test tích hợp trên máy local, 2026-11-29 |
+| 0.9.1 | `fiber-test-lab@1.2.0` | Đạt 16/16 trên máy local và CI; 17/17 với bản 1.3.0, 2026-11-28 |
 | 0.10.0-rc1 | không phát hành | Đạt 16/16 trên máy local và CI |
 | 0.10.0-rc2 | `fiber-test-lab@1.3.0-rc.2` (`next`) | Đạt 16/16 trên máy local và CI, 2026-11-09 |
 

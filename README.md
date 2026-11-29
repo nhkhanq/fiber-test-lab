@@ -327,7 +327,7 @@ Each layer overrides the one before it:
 4. `setupScenario(scenario, { config: { ... } })`.
 
 ```json
-{ "fnnVersion": "0.9.1", "pollTimeoutMs": 90000, "maxNodesPerScenario": 6 }
+{ "fnnVersion": "0.10.1", "pollTimeoutMs": 90000, "maxNodesPerScenario": 6 }
 ```
 
 The keys are `pollIntervalMs`, `pollTimeoutMs`, `blockIntervalMs`, `dockerNetworkPrefix`, `fnnVersion`,
@@ -341,7 +341,7 @@ version, results should be re-verified before being trusted.
 
 | Component | Version |
 |---|---|
-| Fiber Network Node (FNN) | 0.9.1 (commit 9a561b3) |
+| Fiber Network Node (FNN) | 0.10.1 (commit d9b6bbd) |
 | `@ckb-ccc/core` and `@ckb-ccc/fiber` | 0.0.0-canary-20260330023358 |
 | CKB devnet image | nervos/ckb v0.207.0 |
 | Node.js | 20.6 or later |
@@ -350,8 +350,9 @@ All 17 built-in scenarios pass on each FNN release the package is published for:
 
 | FNN | Package | Install |
 |---|---|---|
-| 0.9.1 | 1.2.0 | `fiber-test-lab` |
-| 0.10.0-rc2 | 1.3.0-rc.2 | `fiber-test-lab@next` |
+| 0.10.1 | 1.3.0 | `fiber-test-lab` |
+| 0.9.1 | 1.2.0 | `fiber-test-lab@1.2.0` |
+| 0.10.0-rc2 | 1.3.0-rc.2 | `fiber-test-lab@1.3.0-rc.2` |
 
 The channel reserve differs between these releases: 99 CKB on FNN 0.9 and 100 CKB on 0.10, so a
 500 CKB channel opens with 401 CKB of outbound balance on one and 400 on the other. A test that has
