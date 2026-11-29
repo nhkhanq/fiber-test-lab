@@ -3,7 +3,7 @@ import { chmod, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { stringify } from "yaml";
 import { fnnNodeDir } from "../../topology/compose.template";
-import type { GenesisFacts } from "../ckb/chain";
+import type { DeployedCell, GenesisFacts } from "../ckb/chain";
 import {
   CKB_RPC_PORT,
   CKB_SERVICE,
@@ -22,8 +22,31 @@ export interface GeneratedNode {
   ckbPrivKey: string;
 }
 
+const cellDep = (cell: DeployedCell) => ({
+  cell_dep: { out_point: { tx_hash: cell.txHash, index: `0x${cell.index.toString(16)}` }, dep_type: "code" },
+});
+
+/** Where the Fiber contracts live on this chain: FNN reads them from here, not from genesis. */
+export function fiberScripts(facts: GenesisFacts) {
+  const script = (cell: DeployedCell) => ({ code_hash: cell.codeHash, hash_type: "data2", args: "0x" });
+  return [
+    { name: "FundingLock", script: script(facts.fundingLock), cell_deps: [cellDep(facts.fundingLock), cellDep(facts.auth)] },
+    { name: "CommitmentLock", script: script(facts.commitmentLock), cell_deps: [cellDep(facts.commitmentLock), cellDep(facts.auth)] },
+  ];
+}
+
+export function udtWhitelist(facts: GenesisFacts) {
+  return [
+    {
+      name: UDT_ASSET,
+      script: { code_hash: facts.simpleUdt.codeHash, hash_type: "data", args: "0x.*" },
+      cell_deps: [cellDep(facts.simpleUdt)],
+      auto_accept_amount: 1,
+    },
+  ];
+}
+
 export function nodeConfigYaml(node: string, genesis: GenesisFacts): string {
-  const { simpleUdt } = genesis;
   return stringify({
     fiber: {
       listening_addr: `/ip4/0.0.0.0/tcp/${FNN_P2P_PORT}`,
@@ -34,6 +57,7 @@ export function nodeConfigYaml(node: string, genesis: GenesisFacts): string {
       chain: DEV_CHAIN_SPEC,
       auto_announce_node: true,
       announce_private_addr: true,
+      scripts: fiberScripts(genesis),
     },
     rpc: {
       // The entrypoint overrides RPC_LISTENING_ADDR = <container-ip>:port (to bypass biscuit auth).
@@ -43,21 +67,7 @@ export function nodeConfigYaml(node: string, genesis: GenesisFacts): string {
     ckb: {
       rpc_url: `http://${CKB_SERVICE}:${CKB_RPC_PORT}`,
       tx_tracing_polling_interval_ms: FNN_TX_TRACING_POLLING_MS,
-      udt_whitelist: [
-        {
-          name: UDT_ASSET,
-          script: { code_hash: simpleUdt.codeHash, hash_type: "data", args: "0x.*" },
-          cell_deps: [
-            {
-              cell_dep: {
-                out_point: { tx_hash: simpleUdt.txHash, index: `0x${simpleUdt.index.toString(16)}` },
-                dep_type: "code",
-              },
-            },
-          ],
-          auto_accept_amount: 1,
-        },
-      ],
+      udt_whitelist: udtWhitelist(genesis),
     },
     services: ["fiber", "rpc", "ckb"],
   });

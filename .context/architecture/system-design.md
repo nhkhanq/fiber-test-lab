@@ -21,7 +21,7 @@ tags: [typescript, docker-compose, fiber-node, ckb-devnet, cli, testing, local]
 | Underlying docker infrastructure | **fork of `fiber-demo-startup`** (`demo-0.8`) | Already dockerizes the CKB dev chain + several FNN nodes + a transfer container — no need to build from scratch (see section 2b) |
 | Container orchestration | Docker + Docker Compose (v2, `docker compose`) | Orchestrates N Fiber nodes + the CKB dev chain, isolated on an internal network |
 | Fiber node | The official FNN binary (pinned version) — image from demo-startup | A REAL node, not a protocol simulation — test results reflect real behavior |
-| CKB devnet | A self-built CKB dev chain (`nervos/ckb:v0.207.0` image + a baked `dev.toml` genesis) | A local devnet, funded via **genesis pre-funding** (6 fixed keys, 10 billion CKB per node), with no miner by default: the lab mines through `generate_block` — NOT using offckb/a transfer container. Compatible with the offckb 0.4.7 convention. |
+| CKB devnet | A self-built CKB dev chain (`nervos/ckb:v0.207.0` image + a baked `dev.toml` genesis) | A local devnet, funded via **genesis pre-funding** (14 fixed keys, 10 billion CKB per node; Fiber contracts deployed by a transaction at `chain_ready`), with no miner by default: the lab mines through `generate_block` — NOT using offckb/a transfer container. Compatible with the offckb 0.4.7 convention. |
 | Calling Fiber RPC | `@ckb-ccc/fiber` (the official SDK) | The SDK recommended by the hackathon, avoids hand-writing raw JSON-RPC |
 | Test framework | Vitest | Lightweight, fast, used for `test-kit` and example tests |
 | Storing the run-log | A JSON file (fs) | Short data lifecycle — no need for Postgres (see section 8) |
@@ -95,6 +95,8 @@ Commands (full spec in `api/cli-spec.md`):
 - `fiber-lab logs <run-id>` — print the run-log
 - `fiber-lab list` — list available scenarios + running runs
 - `fiber-lab test` — run scenarios end to end and report (JUnit, HTML)
+- `fiber-lab env`, `node`, `peer`, `chain`, `channel` — describe a live run and force states on it, for a test written in any language
+- `fiber-lab doctor` — check that the machine can run the lab
 
 ### 3.2 `topology/` — scenarios + dynamic compose
 - `scenarios/*.yaml` — each file is one scenario (tier-1 settings, something a developer can write by hand). Schema in `data-dictionary/scenario-schema.md`.
@@ -109,6 +111,8 @@ Commands (full spec in `api/cli-spec.md`):
 - `lib/scenario/runtime.ts` — every action a scenario can take; the YAML seed and the test-kit both call it
 - `lib/scenario/assertions.ts` — pure evaluation of expectations
 - `lib/scenario/seeder.ts` — re-runs a seed against a live run (`fiber-lab seed`)
+- `lib/scenario/attach.ts` — rebuilds a runtime for a run that is already up, from its run-log
+- `lib/scenario/environment.ts` — describes a run to another program
 - `lib/scenario/suite.ts` — the `fiber-lab test` runner and JUnit output
 - `lib/runlog/store.ts` — write/read the run-log JSON
 
@@ -143,6 +147,8 @@ export default {
 
 A developer who wants to add a new kind of failure creates a new `.yaml` file following the schema, without touching the CLI. `zod` guarantees an immediate, clear error if the file doesn't match the shape.
 
+A project using the package adds a third layer, `fiber-lab.config.json` in its working directory. `FIBER_LAB_*` environment variables and `setupScenario(..., { config })` override that in turn.
+
 ## 5. Data flow — `fiber-lab up two-hop-route`
 
 ```
@@ -152,7 +158,7 @@ A developer who wants to add a new kind of failure creates a new `.yaml` file fo
 4. orchestrator.ts builds or reuses the versioned images and generates dynamic compose: N fnn services
    (alice/bob/carol) + 1 CKB devnet, all on network flab_<run-id>, container names prefixed by the run-id
 5. docker compose up -d ckb -> wait for it to be healthy, read block 0 for the genesis hashes, mine one block
-6. write each node's config (needs those hashes); accounts are funded by genesis (6 fixed keys baked into dev.toml)
+6. write each node's config (needs those hashes); accounts are funded by genesis (14 fixed keys baked into dev.toml); the Fiber contracts are deployed by a faucet transaction before the configs are written
 7. docker compose up -d -> wait for each node's healthcheck to pass (poll node_info)
 8. runtime.ts reads the `channels` section -> calls open_channel alice->bob, bob->carol,
    mines until both sides report the channel READY (poll list_channels)
@@ -195,9 +201,10 @@ FNN does not push an event when a channel's or payment's status changes -- you m
 
 ```
 fiber-test-lab/                          
+├── bin/fiber-lab.mjs                    — the installed binary; a plain-JS launcher so it starts on every OS
 ├── cli/
 │   ├── index.ts                         — entry point (commander)
-│   └── commands/                        — up.ts, seed.ts, test.ts, reset.ts, logs.ts, list.ts, ui.ts
+│   └── commands/                        — up.ts, seed.ts, test.ts, control.ts, reset.ts, logs.ts, list.ts, ui.ts
 ├── lib/
 │   ├── ckb/chain.ts                     — the lab-driven devnet
 │   ├── fiber/client.ts
@@ -208,6 +215,9 @@ fiber-test-lab/
 │   ├── scenario/assertions.ts
 │   ├── scenario/seeder.ts
 │   ├── scenario/suite.ts
+│   ├── scenario/attach.ts
+│   ├── scenario/environment.ts
+│   ├── docker/doctor.ts
 │   ├── runlog/store.ts
 │   └── report/                          — the run viewer (added v1.1.0)
 │       ├── model.ts                     — pure RunLog -> ReportModel

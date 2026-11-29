@@ -147,8 +147,9 @@ describe("machine limits", () => {
 
   it("refuses more nodes than genesis funds, even if the limit is raised", () => {
     const raised = { ...config, maxNodesPerScenario: 50 };
-    const nodes = ["alice", "bob", "c", "d", "e", "f", "g"];
-    expect(() => checkScenarioLimits(parseScenario({ ...base, nodes }), raised)).toThrow(/funded in genesis/);
+    const nodes = (n: number) => ["alice", "bob", ...Array.from({ length: n - 2 }, (_, i) => `n${i}`)];
+    expect(() => checkScenarioLimits(parseScenario({ ...base, nodes: nodes(14) }), raised)).not.toThrow();
+    expect(() => checkScenarioLimits(parseScenario({ ...base, nodes: nodes(15) }), raised)).toThrow(/funded in genesis/);
   });
 
   it("refuses a node named after the chain service", () => {

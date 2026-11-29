@@ -13,8 +13,14 @@ Fiber Test Lab đánh đổi có chủ đích để đạt mục tiêu chính: *
 - Mặc định không có miner: chain chỉ tiến khi lab gọi `generate_block`, và lab chỉ làm vậy trong lúc chờ một thứ on-chain. Nhờ đó mở kênh còn ~3–4,5s thay vì ~35s và giữa các step chain đứng yên.
 - Đổi lại, nhịp block không giống mạng thật. Ứng dụng tự mở kênh và chờ block đến sẽ treo trừ khi scenario đặt `chain.mining: auto` hoặc test gọi `ctx.mine()`.
 
+## Thời gian thực không tua được
+
+- Block và epoch thì tua được bằng `mine` và `advance_epochs`, nên độ trễ force-close tính theo epoch chạy trong vài giây. Hạn của TLC và invoice thì theo đồng hồ thật của FNN, không tua được. Muốn kiểm tra một hold hết hạn thật phải chờ thật, ít nhất cỡ 160 phút.
+- Watchtower được đặt quét mỗi 2 giây (mặc định 60 giây) để force-close quyết toán nhanh. Bên không chủ động force-close vẫn có thể báo `ChannelReady` một lúc sau khi kênh đã đóng; scenario chỉ kiểm tra số dư on-chain của bên đó.
+
 ## "Peer offline" là mô phỏng
 
+- `pause_node` dùng `docker pause` để node đứng im mà vẫn giữ kết nối, trạng thái khiến payment thường treo chưa ngã ngũ.
 - Scenario tắt node bằng `docker kill` (không graceful) để giả lập peer offline — khác một node bị mất mạng thật ngoài đời (timeout tầng TCP/gossip có thể lệch). Đủ để tái tạo lớp lỗi, không phải mô phỏng mạng đầy đủ.
 
 ## Xác định hop bằng fee, không có route
@@ -27,7 +33,7 @@ Fiber Test Lab đánh đổi có chủ đích để đạt mục tiêu chính: *
 
 ## Kênh single-funded
 
-- Chỉ bên `from` cấp vốn kênh. `capacity` verify = `local + remote balance + 1 reserve (99 CKB)`. Kênh do hai bên cùng cấp vốn sẽ cần công thức khác.
+- Chỉ bên `from` cấp vốn kênh. `capacity` verify = `local + remote balance + 1 reserve` do node báo (99 CKB trên FNN 0.9, 100 CKB trên 0.10). Kênh do hai bên cùng cấp vốn sẽ cần công thức khác.
 
 ## Chi phí thời gian
 
@@ -39,6 +45,11 @@ Fiber Test Lab đánh đổi có chủ đích để đạt mục tiêu chính: *
 - code_hash + cell_dep của `simple_udt`/secp256k1 được **đọc từ block 0 của chain đang chạy**, nên đổi genesis hay đổi version contract không phải sửa hằng số nào.
 - CKB RPC mở port map tạm để mint và sinh block (đóng khi reset). `fiber-lab seed` dùng lại token đã mint trong lần `up` nhờ run-log.
 - Mỗi node cấp vốn kênh UDT tự mint token của riêng nó, nên chưa route được UDT qua nhiều hop.
+
+## Dùng từ dự án khác
+
+- Vitest và `node:test` import được không cần cấu hình. Jest thì không tải trực tiếp được vì không chạy nổi entry TypeScript; suite Jest cần điều khiển qua CLI.
+- macOS mới được kiểm tra phần cài đặt, import và type trên CI, chưa chạy container thật.
 
 ## Bảo trì version
 

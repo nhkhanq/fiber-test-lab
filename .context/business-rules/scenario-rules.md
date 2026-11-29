@@ -14,13 +14,15 @@ tags: [scenario, polling, isolation, cleanup]
 
 **BR-SCN-002:** `channels[].from`/`to` must be within `nodes`. A violation -> a validation error.
 
-**BR-SCN-003:** Each channel's `capacity` must be above the minimum reserve (99 CKB per side) unless the scenario is DELIBERATELY testing a reserve failure — in which case `expect.reason` must reflect that.
+**BR-SCN-003:** Each channel's `capacity` must be above the minimum reserve (99 CKB per side on FNN 0.9, 100 on 0.10) unless the scenario is DELIBERATELY testing a reserve failure — in which case `expect.reason` must reflect that.
 
 **BR-SCN-004:** `expect.reason` is only valid when `expect.status === "failed"`.
 
-**BR-SCN-005:** A scenario must declare at least one expectation, on the scenario or on a step. A top-level `expect` requires at least one `send_payment`. A scenario that checks nothing must not be able to pass.
+**BR-SCN-005:** A scenario with a seed must declare at least one expectation, on the scenario or on a step. A top-level `expect` requires at least one `send_payment`. A scenario with no seed is an environment for something else to test against: `up` accepts it, `test` reports it as failed because nothing was checked. A scenario that checks nothing must not be able to pass.
 
 **BR-SCN-006:** Unknown keys in a scenario are a validation error, and amounts must be exact in base units. `expect.reason` accepts only the categories a classifier can produce.
+
+**BR-SCN-007:** A `settle_invoice`, `cancel_invoice` or `close_channel` the node refuses fails the scenario unless the step declares `expect.error`, and one the node accepts fails if the step declared it.
 
 ## Chain Rules
 
@@ -29,6 +31,8 @@ tags: [scenario, polling, isolation, cleanup]
 **BR-CHN-002:** After mining and before anything that selects cells (a funding transaction, a mint), wait for the indexer to reach the tip. Blocks arrive faster than the indexer polls.
 
 **BR-CHN-003:** Hashes that depend on the genesis (UDT cell dep, secp256k1 dep group) are read from block 0 of the running chain, never kept as constants. The chain therefore starts before the FNN nodes, whose config needs them.
+
+**BR-CHN-004:** A state check that depends on the chain (`onchain`, a channel expected `Closed` or `ShuttingDown`) mines while it polls. In manual mode nothing else would move the chain, so it could only ever time out.
 
 ## Topology / Isolation Rules
 
@@ -40,6 +44,8 @@ tags: [scenario, polling, isolation, cleanup]
 
 **BR-ISO-004:** Two parallel runs must NOT share a network/container. If a name collision is detected -> generate a new run-id, never overwrite the existing run.
 
+**BR-ISO-005:** A restarted container gets a new host port. Every endpoint (clients, `ctx.endpoints`, the run-log) must follow it.
+
 ## Readiness / Polling Rules
 
 **BR-POL-001:** After `docker compose up`, wait for every node to be READY (poll `get_node_info` successfully) before seeding. Default timeout: `pollTimeoutMs`.
@@ -49,6 +55,10 @@ tags: [scenario, polling, isolation, cleanup]
 **BR-POL-003:** test-kit assertions (`expectPaymentSucceeds`...) and step state checks poll on `pollIntervalMs` until the result is reached or `pollTimeoutMs` elapses. Timing out without reaching the result -> fail the test with the run-log attached.
 
 **BR-POL-004:** Every RPC call must be recorded to the run-log (method/params/response/error) — even on success — so it can be debugged after a reset.
+
+**BR-POL-005:** A wait for a payment that runs out of time reports `timeout`, with the last status seen. It is not a failure and must never be reported as one: the payment may still settle.
+
+**BR-POL-006:** `up` returns only after gossip has reached every node, so a client outside the lab can route its first payment as soon as `up` does.
 
 ## Cleanup Rules
 
@@ -63,3 +73,5 @@ tags: [scenario, polling, isolation, cleanup]
 **BR-DET-001:** The same scenario + the same FNN/offckb version must produce the same `expect` result. If it is flaky (passes sometimes, fails other times) -> treat it as a Test Lab bug (usually a missing wait for READY), not as acceptable behavior.
 
 **BR-DET-002:** The FNN binary version + `@ckb-ccc/fiber` version must be pinned. A verified result is only considered valid for the version recorded in `scenario-catalog.md`. The run-log records the versions each run used.
+
+**BR-DET-003:** Every package release pins one FNN release. A stable package pins a stable FNN and is published to `latest`. A release candidate `x.y.z-rc.N` pins the FNN release candidate of the same number and is published to `next`. Details: `docs/releasing.md`.

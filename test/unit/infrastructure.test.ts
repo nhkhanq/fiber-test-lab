@@ -7,7 +7,9 @@ import { afterEach, describe, expect, it } from "vitest";
 import { parse as parseToml } from "./toml";
 import { CkbChain, parseGenesis } from "../../lib/ckb/chain";
 import { GlobalConfigSchema } from "../../lib/config";
-import { DEV_FUNDED_KEYS, GENESIS_SIMPLE_UDT_INDEX, PACKAGE_ROOT } from "../../lib/constants";
+import { DEV_FAUCET_KEY, DEV_FUNDED_KEYS, PACKAGE_ROOT } from "../../lib/constants";
+import { faucetLockHash, occupiedCkb } from "../../lib/ckb/deploy";
+import { browserAccount, browserNodeSetup, chainSpec, startBrowserHost, wsAddress } from "../../lib/fiber/browser";
 import { buildFailureCause, contextDigest, imageTags, isLabImage } from "../../lib/docker/images";
 import { FiberClient } from "../../lib/fiber/client";
 import { jsonRpcCall, type RpcCallRecord } from "../../lib/fiber/jsonRpc";
@@ -161,42 +163,131 @@ describe("genesis", () => {
     }
   });
 
-  it("keeps simple_udt where the lab looks for it", async () => {
+  it("loads no contract from a file, so a browser node can build the same genesis", async () => {
     const spec = parseToml(await readFile(specPath, "utf8"));
-    // Output 0 of the cellbase is the genesis message cell, so system cell N is output N.
-    expect(spec.systemCells[GENESIS_SIMPLE_UDT_INDEX - 1]).toBe("/fiber-scripts/simple_udt");
+    expect(spec.systemCells.length).toBeGreaterThan(0);
+    expect(spec.systemCells.every((c) => c.startsWith("specs/cells/"))).toBe(true);
+    expect(chainSpec()).not.toMatch(/file = \{ file =/);
   });
 
-  it("derives the cells the lab needs from block 0", () => {
-    const outputsData = Array.from({ length: 12 }, () => "0x00");
-    outputsData[GENESIS_SIMPLE_UDT_INDEX] = "0xc0de";
+  it("gives the faucet the cell the miner and the deploy draw on", async () => {
+    const { issuedArgs } = parseToml(await readFile(specPath, "utf8"));
+    const { publicKey } = new ccc.SignerCkbPrivateKey(new ccc.ClientPublicTestnet(), `0x${DEV_FAUCET_KEY}`);
+    expect(issuedArgs[0]).toBe(ccc.hashCkb(publicKey).slice(0, 42));
+  });
+
+  it("funds fourteen accounts beyond the faucet", () => {
+    expect(DEV_FUNDED_KEYS).toHaveLength(14);
+    expect(new Set(DEV_FUNDED_KEYS).size).toBe(14);
+  });
+
+  it("derives the dep group from block 0", () => {
     const facts = parseGenesis({
       header: { hash: "0xgenesis" },
       transactions: [
-        { hash: "0xcellbase", outputs_data: outputsData },
+        { hash: "0xcellbase", outputs_data: [] },
         { hash: "0xdepgroups", outputs_data: [] },
       ],
     });
-    expect(facts).toEqual({
-      hash: "0xgenesis",
-      simpleUdt: { codeHash: ccc.hashCkb("0xc0de"), txHash: "0xcellbase", index: GENESIS_SIMPLE_UDT_INDEX },
-      secp256k1DepGroup: { txHash: "0xdepgroups", index: 0 },
-    });
+    expect(facts).toEqual({ hash: "0xgenesis", secp256k1DepGroup: { txHash: "0xdepgroups", index: 0 } });
   });
 
   it("refuses a block that does not look like this devnet's genesis", () => {
     expect(() => parseGenesis({ header: { hash: "0x" }, transactions: [] })).toThrow(/Genesis block/);
   });
 
-  it("puts the derived UDT cell in each node's config", () => {
-    const yaml = nodeConfigYaml("alice", {
-      hash: "0x",
-      simpleUdt: { codeHash: "0xcode", txHash: "0xtx", index: 8 },
-      secp256k1DepGroup: { txHash: "0x", index: 0 },
-    });
-    expect(yaml).toContain("code_hash: 0xcode");
-    expect(yaml).toContain("tx_hash: 0xtx");
-    expect(yaml).toContain('index: "0x8"');
+  it("sizes a contract cell to exactly what it occupies", () => {
+    expect(occupiedCkb(0)).toBe(61n * 100_000_000n);
+    expect(occupiedCkb(1000)).toBe(1061n * 100_000_000n);
+  });
+
+  it("issues RUSD from the faucet, so every node holds the same token", () => {
+    expect(faucetLockHash()).toMatch(/^0x[0-9a-f]{64}$/);
+    expect(faucetLockHash()).toBe(faucetLockHash());
+  });
+});
+
+const FACTS = {
+  hash: "0xg",
+  secp256k1DepGroup: { txHash: "0xd", index: 0 },
+  auth: { codeHash: "0xauth", txHash: "0xdeploy", index: 0 },
+  fundingLock: { codeHash: "0xfunding", txHash: "0xdeploy", index: 1 },
+  commitmentLock: { codeHash: "0xcommit", txHash: "0xdeploy", index: 2 },
+  simpleUdt: { codeHash: "0xudt", txHash: "0xdeploy", index: 3 },
+  rusd: { code_hash: "0xudt", hash_type: "data" as const, args: "0xissuer" },
+};
+
+describe("node config", () => {
+  it("points FNN at the deployed funding and commitment locks, each with auth", () => {
+    const yaml = nodeConfigYaml("alice", FACTS);
+    expect(yaml).toContain("name: FundingLock");
+    expect(yaml).toContain("code_hash: 0xfunding");
+    expect(yaml).toContain("name: CommitmentLock");
+    expect(yaml).toContain("code_hash: 0xcommit");
+    expect(yaml.match(/tx_hash: 0xdeploy/g)?.length).toBe(5);
+  });
+
+  it("whitelists the deployed simple_udt", () => {
+    const yaml = nodeConfigYaml("alice", FACTS);
+    expect(yaml).toContain("code_hash: 0xudt");
+    expect(yaml).toContain('index: "0x3"');
+  });
+});
+
+describe("browser nodes", () => {
+  it("dials a node through its mapped port over WebSocket", () => {
+    expect(wsAddress("/dns4/alice/tcp/8228/p2p/QmPeer", 49153)).toBe("/ip4/127.0.0.1/tcp/49153/ws/p2p/QmPeer");
+    expect(wsAddress("/dns4/alice/tcp/8228", 49153)).toBe("/ip4/127.0.0.1/tcp/49153/ws");
+  });
+
+  it("funds browser accounts from the end of the pool, never from a node's key", () => {
+    const first = browserAccount(0, 3);
+    expect(first.privateKey).toBe(`0x${DEV_FUNDED_KEYS[13]}`);
+    expect(browserAccount(1, 3).privateKey).toBe(`0x${DEV_FUNDED_KEYS[12]}`);
+    expect(first.lock.args).toMatch(/^0x[0-9a-f]{40}$/);
+    expect(() => browserAccount(11, 3)).toThrow(/not free/);
+    expect(() => browserAccount(0, 14)).toThrow(/not free/);
+    expect(() => browserAccount(-1, 3)).toThrow(/not free/);
+  });
+
+  it("gives fiber-js the deployed scripts, the run's RUSD and a CKB RPC on the page's origin", () => {
+    const setup = browserNodeSetup({ facts: FACTS, ckbRpcUrl: "http://127.0.0.1:9/ckb", account: browserAccount(0, 2) });
+    const config = JSON.parse(setup.config);
+    expect(config.fiber.chain).toBe("dev");
+    expect(config.fiber.bootnode_addrs).toEqual([]);
+    expect(config.fiber.scripts.map((s: { name: string }) => s.name)).toEqual(["FundingLock", "CommitmentLock"]);
+    expect(config.ckb.rpc_url).toBe("http://127.0.0.1:9/ckb");
+    expect(config.ckb.udt_whitelist[0].script.code_hash).toBe("0xudt");
+    expect(setup.chainSpec).toBe(chainSpec());
+    expect(setup.ckbSecretKey).toHaveLength(32);
+    expect(setup.fiberSecretKey).toHaveLength(32);
+  });
+
+  it("serves an isolated page, fiber-js, and the CKB RPC on one origin", async () => {
+    const ckb = await rpcServer((method) => (method === "get_tip_block_number" ? "0x7" : null));
+    const dir = join(PACKAGE_ROOT, "test/unit");
+    const host = await startBrowserHost({ ckbEndpoint: ckb, fiberJsDir: dir });
+    try {
+      const page = await fetch(host.url);
+      expect(page.headers.get("cross-origin-opener-policy")).toBe("same-origin");
+      expect(page.headers.get("cross-origin-embedder-policy")).toBe("require-corp");
+
+      const file = await fetch(`${host.url}/fiber-js/toml.ts`);
+      expect(file.status).toBe(200);
+      expect(file.headers.get("cross-origin-embedder-policy")).toBe("require-corp");
+
+      expect((await fetch(`${host.url}/fiber-js/..%2Finfrastructure.test.ts`)).status).toBe(404);
+      expect((await fetch(`${host.url}/fiber-js/%2E%2E/%2E%2E/package.json`)).status).toBe(404);
+
+      const rpc = await fetch(host.ckbRpcUrl, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "get_tip_block_number", params: [] }),
+      });
+      expect(((await rpc.json()) as { result: string }).result).toBe("0x7");
+    } finally {
+      await host.close();
+    }
   });
 });
 
