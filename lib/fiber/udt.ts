@@ -1,61 +1,46 @@
 import { ccc } from "@ckb-ccc/core";
-import { SECP256K1_DEP_GROUP, SIMPLE_UDT_CODE_HASH, SIMPLE_UDT_DEP } from "../constants";
+import type { CkbChain, GenesisFacts, LockScript, UdtScript } from "../ckb/chain";
+import { devnetClient, hexKey } from "../ckb/deploy";
+import { DEV_FAUCET_KEY } from "../constants";
 
-const SECP256K1_CODE_HASH = "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8";
+export type { UdtScript };
 
-export interface UdtScript {
-  code_hash: string;
-  hash_type: "data";
-  args: string;
+export interface MintResult {
+  script: UdtScript;
+  txHash: string;
 }
 
-function devnetClient(ckbEndpoint: string): ccc.ClientPublicTestnet {
-  const base = new ccc.ClientPublicTestnet({ url: ckbEndpoint });
-  return new ccc.ClientPublicTestnet({
-    url: ckbEndpoint,
-    scripts: {
-      ...base.scripts,
-      [ccc.KnownScript.Secp256k1Blake160]: {
-        codeHash: SECP256K1_CODE_HASH,
-        hashType: "type",
-        cellDeps: [
-          {
-            cellDep: {
-              outPoint: { txHash: SECP256K1_DEP_GROUP.txHash, index: SECP256K1_DEP_GROUP.index },
-              depType: "depGroup",
-            },
-          },
-        ],
-      },
-    },
-  });
-}
+/** Issue RUSD to `to`. Every mint in a run comes from the faucet, so every node holds the same
+ *  token and a UDT payment can cross more than one channel. */
+export async function mintUdt(params: {
+  chain: CkbChain;
+  genesis: GenesisFacts;
+  to: LockScript;
+  amount: bigint;
+  timeoutMs: number;
+  probeIntervalMs: number;
+}): Promise<MintResult> {
+  const { chain, genesis, to, amount, timeoutMs, probeIntervalMs } = params;
+  await chain.syncIndexer();
 
-function hex(key: string): string {
-  return key.startsWith("0x") ? key : `0x${key}`;
-}
-
-export async function mintUdt(ckbEndpoint: string, minterPrivKey: string, amount: bigint): Promise<UdtScript> {
-  const client = devnetClient(ckbEndpoint);
-  const signer = new ccc.SignerCkbPrivateKey(client, hex(minterPrivKey));
-  const { script: lock } = await signer.getRecommendedAddressObj();
-  const ownerLockHash = lock.hash();
-  const type = ccc.Script.from({ codeHash: SIMPLE_UDT_CODE_HASH, hashType: "data", args: ownerLockHash });
+  const client = devnetClient(chain.endpoint, genesis);
+  const issuer = new ccc.SignerCkbPrivateKey(client, hexKey(DEV_FAUCET_KEY));
+  const { rusd, simpleUdt } = genesis;
+  const type = ccc.Script.from({ codeHash: rusd.code_hash, hashType: rusd.hash_type, args: rusd.args });
+  const lock = ccc.Script.from({ codeHash: to.code_hash, hashType: to.hash_type as ccc.HashTypeLike, args: to.args });
 
   const tx = ccc.Transaction.from({
     outputs: [{ lock, type, capacity: ccc.fixedPointFrom(300) }],
     outputsData: [ccc.numLeToBytes(amount, 16)],
   });
   tx.cellDeps.push(
-    ccc.CellDep.from({ outPoint: { txHash: SIMPLE_UDT_DEP.txHash, index: SIMPLE_UDT_DEP.index }, depType: "code" }),
+    ccc.CellDep.from({ outPoint: { txHash: simpleUdt.txHash, index: simpleUdt.index }, depType: "code" }),
   );
-  await tx.completeInputsByCapacity(signer);
+  await tx.completeInputsByCapacity(issuer);
   await tx.addCellDepsOfKnownScripts(client, ccc.KnownScript.Secp256k1Blake160);
-  await tx.completeFeeBy(signer, 1000n);
+  await tx.completeFeeBy(issuer, 1000n);
 
-  const signed = await signer.signTransaction(tx);
-  const hash = await client.sendTransaction(signed, "passthrough");
-  await client.waitTransaction(hash);
-
-  return { code_hash: SIMPLE_UDT_CODE_HASH, hash_type: "data", args: ownerLockHash };
+  const txHash = await client.sendTransaction(await issuer.signTransaction(tx), "passthrough");
+  await chain.waitForCommit(txHash, timeoutMs, probeIntervalMs);
+  return { script: rusd, txHash };
 }

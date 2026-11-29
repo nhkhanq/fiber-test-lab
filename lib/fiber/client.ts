@@ -1,17 +1,8 @@
-import { ccc } from "@ckb-ccc/core";
-import { FiberSDK, fiber } from "@ckb-ccc/fiber";
+import type { ccc } from "@ckb-ccc/core";
+import type { FiberSDK, fiber } from "@ckb-ccc/fiber";
+import { jsonRpcCall, type RpcCallRecord, type RpcLogger } from "./jsonRpc";
 
-export interface RpcCallRecord {
-  node: string;
-  method: string;
-  params: unknown;
-  response?: unknown;
-  error?: unknown;
-  at: string; // ISO8601
-  durationMs?: number;
-}
-
-export type RpcLogger = (record: RpcCallRecord) => void;
+export type { RpcCallRecord, RpcLogger };
 
 export interface FiberClientOptions {
   endpoints: Record<string, string>;
@@ -31,7 +22,9 @@ export class FiberClient {
     this.#logger = options.logger;
   }
 
-  #sdk(node: string): FiberSDK {
+  /** Loaded on first use: its ESM build has extensionless imports that plain Node refuses, and
+   *  merely importing this file must work from any test runner. */
+  async #sdk(node: string): Promise<FiberSDK> {
     let sdk = this.#sdks.get(node);
     if (!sdk) {
       const endpoint = this.#endpoints[node];
@@ -40,7 +33,8 @@ export class FiberClient {
           `Unknown node "${node}" — no endpoint configured (have: ${Object.keys(this.#endpoints).join(", ") || "none"})`,
         );
       }
-      sdk = new FiberSDK({ endpoint, timeout: this.#timeoutMs });
+      const { FiberSDK: Sdk } = await import("@ckb-ccc/fiber");
+      sdk = new Sdk({ endpoint, timeout: this.#timeoutMs });
       this.#sdks.set(node, sdk);
     }
     return sdk;
@@ -56,7 +50,7 @@ export class FiberClient {
     const started = performance.now();
     const durationMs = () => Math.round(performance.now() - started);
     try {
-      const response = await fn(this.#sdk(node));
+      const response = await fn(await this.#sdk(node));
       this.#logger?.({ node, method, params, response, at, durationMs: durationMs() });
       return response;
     } catch (error) {
@@ -65,30 +59,15 @@ export class FiberClient {
     }
   }
 
+  setEndpoint(node: string, endpoint: string): void {
+    this.#endpoints[node] = endpoint;
+    this.#sdks.delete(node);
+  }
 
-  async rawCall(node: string, method: string, params: unknown[] = []): Promise<unknown> {
-    const at = new Date().toISOString();
-    const started = performance.now();
-    const durationMs = () => Math.round(performance.now() - started);
+  rawCall(node: string, method: string, params: unknown[] = []): Promise<unknown> {
     const endpoint = this.#endpoints[node];
-    if (!endpoint) throw new Error(`Unknown node "${node}" — no endpoint configured`);
-    try {
-      const res = await fetch(endpoint, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ jsonrpc: "2.0", method, params, id: Date.now() }),
-      });
-      const json = (await res.json()) as { result?: unknown; error?: { message?: string } };
-      if (json.error) {
-        this.#logger?.({ node, method, params, error: json.error, at, durationMs: durationMs() });
-        throw new Error(`RPC ${method} failed: ${json.error.message ?? JSON.stringify(json.error)}`);
-      }
-      this.#logger?.({ node, method, params, response: json.result, at, durationMs: durationMs() });
-      return json.result;
-    } catch (error) {
-      this.#logger?.({ node, method, params, error, at, durationMs: durationMs() });
-      throw error;
-    }
+    if (!endpoint) return Promise.reject(new Error(`Unknown node "${node}" — no endpoint configured`));
+    return jsonRpcCall({ node, endpoint, method, params, timeoutMs: this.#timeoutMs, logger: this.#logger });
   }
 
 

@@ -23,6 +23,16 @@ export const ChannelSnapshotSchema = z.object({
   asset: z.string().default("CKB"),
   localBalance: z.string().nullable().default(null),
   remoteBalance: z.string().nullable().default(null),
+  offeredBalance: z.string().nullable().optional(),
+  receivedBalance: z.string().nullable().optional(),
+  stateFlags: z.string().nullable().optional(),
+});
+
+export const CheckResultSchema = z.object({
+  check: z.string(),
+  expected: z.string(),
+  actual: z.string(),
+  match: z.boolean(),
 });
 
 export const StepRecordSchema = z.object({
@@ -31,6 +41,7 @@ export const StepRecordSchema = z.object({
   result: z.unknown().nullable().default(null),
   at: z.string(),
   channels: z.array(ChannelSnapshotSchema).optional(),
+  checks: z.array(CheckResultSchema).optional(),
   /** Set by beginStep/endStep for work long enough to watch (image builds, waiting for READY,
    *  opening a channel). Absent on a step recorded in one shot, and on every pre-2026-09-22
    *  run-log, both of which are complete by definition. */
@@ -42,6 +53,8 @@ export const NodeRecordSchema = z.object({
   name: z.string(),
   container: z.string().nullable().default(null),
   endpoint: z.string().nullable().default(null),
+  /** The host port of the node's P2P listener, which also serves WebSocket. */
+  p2pPort: z.number().int().positive().nullable().optional(),
 });
 
 export const RunStatusSchema = z.enum(["running", "completed", "failed", "reset"]);
@@ -53,6 +66,8 @@ export const RunLogSchema = z.object({
   startedAt: z.string(),
   finishedAt: z.string().nullable().default(null),
   network: z.string(),
+  /** The versions this run actually used — a result only holds for these (BR-DET-002). */
+  versions: z.object({ fnn: z.string(), ckb: z.string() }).optional(),
   nodes: z.array(NodeRecordSchema).default([]),
   steps: z.array(StepRecordSchema).default([]),
   rpcCalls: z.array(RpcRecordSchema).default([]),
@@ -63,6 +78,7 @@ export type RunLog = z.infer<typeof RunLogSchema>;
 export type RpcRecord = z.infer<typeof RpcRecordSchema>;
 export type StepRecord = z.infer<typeof StepRecordSchema>;
 export type ChannelSnapshot = z.infer<typeof ChannelSnapshotSchema>;
+export type StepCheck = z.infer<typeof CheckResultSchema>;
 export type NodeRecord = z.infer<typeof NodeRecordSchema>;
 export type RunStatus = z.infer<typeof RunStatusSchema>;
 
@@ -82,6 +98,8 @@ function serializeError(error: unknown): unknown {
 export interface StepHandle {
   update(result: unknown): void;
   end(result?: unknown, channels?: ChannelSnapshot[]): void;
+  /** Attach the step's expectation results. Allowed after `end`: checks run on the settled state. */
+  check(checks: StepCheck[]): void;
 }
 
 const FLUSH_INTERVAL_MS = 200;
@@ -114,6 +132,7 @@ export class RunLogStore {
     runId: string;
     scenario: string;
     network: string;
+    versions?: { fnn: string; ckb: string };
     nodes?: NodeRecord[];
   }): RunLogStore {
     return new RunLogStore(
@@ -121,6 +140,7 @@ export class RunLogStore {
         runId: params.runId,
         scenario: params.scenario,
         network: params.network,
+        versions: params.versions,
         status: "running",
         startedAt: new Date().toISOString(),
         nodes: params.nodes ?? [],
@@ -194,7 +214,27 @@ export class RunLogStore {
         step.endedAt = new Date().toISOString();
         this.#touch();
       },
+      check: (checks: StepCheck[]) => {
+        step.checks = checks;
+        this.#touch();
+      },
     };
+  }
+
+  setNodeEndpoint(name: string, endpoint: string, p2pPort?: number | null): void {
+    const node = this.#log.nodes.find((n) => n.name === name);
+    if (node !== undefined) {
+      node.endpoint = endpoint;
+      if (p2pPort !== undefined) node.p2pPort = p2pPort;
+    }
+    this.#touch();
+  }
+
+  checkLastStep(checks: StepCheck[]): void {
+    const step = this.#log.steps.at(-1);
+    if (step === undefined) throw new Error("no step to attach checks to");
+    step.checks = checks;
+    this.#touch();
   }
 
   addNode(node: NodeRecord): void {
@@ -269,6 +309,11 @@ export async function listRuns(): Promise<RunLog[]> {
     }
   }
   return runs.sort((a, b) => b.startedAt.localeCompare(a.startedAt));
+}
+
+/** The most recent run that finished coming up and has not been reset. */
+export async function latestLiveRun(): Promise<RunLog | null> {
+  return (await listRuns()).find((r) => r.status === "completed" || r.status === "running") ?? null;
 }
 
 /** The scenario's most recent live (non-reset) run — used by `fiber-lab seed` when `--run` is omitted. */

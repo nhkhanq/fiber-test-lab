@@ -209,6 +209,34 @@ tags: [backlog, tasks, tickets]
 
 ---
 
+## EPIC E10 — Core engine upgrade
+
+> Everything the next scenarios depend on. See `CHANGELOG.md`.
+
+**E10-1** ✅ · Lab-driven chain: no background miner, `mine` / `advance_epochs`, indexer sync, optional `chain.mining: auto` · est 3
+**E10-2** ✅ · Per-step `expect` (status, reason, fee, balances and deltas, channels, invoices, on-chain) + `assert` · est 3
+**E10-3** ✅ · Programmatic test-kit: `ctx.pay`, `ctx.openChannel`, inline scenarios, `expectBalance`/`expectFee`/`expectInvoiceStatus`/`expectOnchainCapacity` · est 3
+**E10-4** ✅ · Up to 5 nodes (6 funded genesis accounts), genesis hashes derived at runtime · est 2
+**E10-5** ✅ · `fiber-lab test` (JUnit, HTML, tags), GitHub Action, CI workflow, multi-arch image workflow · est 3
+**E10-6** ✅ · Docker-free unit tests for schema, verification, classification, chain driver, compose and reporting · est 2
+**E10-7** ✅ · FNN 0.9.1, real `fnnVersion` config, shared versioned images · est 2
+
+## EPIC E11 — Channel and payment lifecycle
+
+**E11-1** ✅ · Hold invoices: `hold`, `settle_invoice`, `cancel_invoice`, refusals as `expect.error`, TLC balances · est 3
+**E11-2** ✅ · Four payment outcomes: `waitFor: inflight`, `await_payment`, `timeoutSec`, `timeout` never reported as a failure · est 2
+**E11-3** ✅ · Closing channels: cooperative and forced, on-chain results, mining while a chain-dependent check waits · est 3
+**E11-4** ✅ · Connectivity: `disconnect_peer`, `connect_peer`, `pause_node`, `resume_node`, restart with a TLC pending, endpoints follow a restart · est 3
+
+## EPIC E12 — A library other codebases can use
+
+**E12-1** ✅ · A binary that starts on every OS, and imports that need no bundler or test-runner configuration · est 2
+**E12-2** ✅ · Generated declarations that work under `Bundler`, `NodeNext` and strict consumer flags · est 2
+**E12-3** ✅ · Per-project configuration: `fiber-lab.config.json`, environment variables, code · est 1
+**E12-4** ✅ · Language-neutral control: `env`, `node`, `peer`, `chain`, `channel`, and a Python example · est 3
+**E12-5** ✅ · `up` returns after gossip; a no-seed scenario is an environment; `doctor` · est 2
+**E12-6** ✅ · CI installs the packed library as an outside project on Linux, Windows and macOS · est 2
+
 ## Total estimate
 
 - Must-have (E0–E7): ~65 points

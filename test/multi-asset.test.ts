@@ -27,4 +27,23 @@ describe("multi-asset", () => {
     },
     TIMEOUT_MS,
   );
+
+  it(
+    "Alice pays Charlie in RUSD through Bob: both channels carry the one RUSD the faucet issued",
+    async () => {
+      const config = loadConfig();
+      const { up, store, expectation } = await runScenario("rusd-two-hop", config);
+      try {
+        expect(expectation?.match, JSON.stringify(expectation)).toBe(true);
+        const mints = store.data.steps.filter((s) => s.action === "mint_udt");
+        expect(mints.map((m) => (m.input as { node: string }).node).sort()).toEqual(["alice", "bob"]);
+        const scripts = mints.map((m) => JSON.stringify((m.result as { script: unknown }).script));
+        expect(new Set(scripts).size).toBe(1);
+        expect(JSON.parse(scripts[0]!)).toEqual(up.genesis.rusd);
+      } finally {
+        await reset(up.runId, config);
+      }
+    },
+    TIMEOUT_MS,
+  );
 });
