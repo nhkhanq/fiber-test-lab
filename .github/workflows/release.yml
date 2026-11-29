@@ -1,6 +1,6 @@
 name: Release
 
-# Pushing a tag such as v0.9.1 publishes that commit to npm once every check has passed against the
+# Pushing a tag such as v1.3.0 publishes that commit to npm once every check has passed against the
 # FNN release it pins. A plain version goes to `latest` and one with a suffix to `next`, the same way
 # Fiber publishes fiber-js.
 on:
@@ -50,12 +50,14 @@ jobs:
 
   test-kit:
     needs: images
-    runs-on: ubuntu-latest
+    # Playwright 1.57 cannot install Chromium dependencies on ubuntu-latest (26.04).
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: ./
         with:
           prepare-only: "true"
+      - run: npx playwright install --with-deps chromium
       - run: npm run test:integration
 
   publish:

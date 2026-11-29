@@ -4,7 +4,8 @@
 
 | Bản FNN | Version package | Dist-tag | Dự án cài bằng |
 |---|---|---|---|
-| Stable `0.9.1` | `1.2.0` | `latest` | `npm i -D fiber-test-lab` |
+| Stable `0.10.1` | `1.3.0` | `latest` | `npm i -D fiber-test-lab` |
+| Stable `0.9.1` | `1.2.0` | | `npm i -D fiber-test-lab@1.2.0` |
 | Release candidate `0.10.0-rc2` | `1.3.0-rc.2` | `next` | `npm i -D fiber-test-lab@next` |
 
 ## Quy tắc

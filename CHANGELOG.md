@@ -4,7 +4,9 @@ Versions follow [semver](https://semver.org/). Every release pins one FNN releas
 [`docs/releasing.md`](docs/releasing.md) has the rule. Verification results only hold for the pinned
 FNN and `@ckb-ccc/fiber` versions recorded in [`docs/scenario-catalog.md`](docs/scenario-catalog.md).
 
-## Unreleased
+## 1.3.0
+
+Pins FNN 0.10.1 (was 0.9.1), with fiber-js 0.10.1 for browser nodes. `1.2.0` stays the release for FNN 0.9.1.
 
 ### Added
 
@@ -29,6 +31,13 @@ FNN and `@ckb-ccc/fiber` versions recorded in [`docs/scenario-catalog.md`](docs/
 - **One RUSD per run.** Every `mint_udt` is issued by the faucet, so all nodes hold the same token. Before,
   each node issued its own, and a RUSD payment across channels opened by different nodes found no route.
   The `mint_udt` step's `amount` is now a decimal string.
+- **FNN 0.10.1.** The channel reserve is 100 CKB on FNN 0.10 (99 on 0.9). CI runs every scenario and the test-kit on
+  0.10.1 and 0.9.1.
+
+### Fixed
+
+- The release workflow installs Chromium before the integration tests and runs them on Ubuntu 24.04, where
+  Playwright can install its dependencies; without it the browser-node test could not run before publishing.
 
 ## 1.2.0
 
