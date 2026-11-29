@@ -59,6 +59,13 @@ jobs:
           prepare-only: "true"
       - run: npx playwright install --with-deps chromium
       - run: npm run test:integration
+      - name: Upload run-logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-test-kit-run-logs
+          path: .fiber-lab/runs/
+          if-no-files-found: ignore
 
   publish:
     needs: [check, scenarios, test-kit]
