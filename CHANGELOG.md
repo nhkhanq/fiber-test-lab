@@ -1,12 +1,46 @@
 # Changelog
 
-Versions follow [semver](https://semver.org/). Verification results only hold for the pinned FNN
-and `@ckb-ccc/fiber` versions recorded in [`docs/scenario-catalog.md`](docs/scenario-catalog.md).
+Versions follow [semver](https://semver.org/). Every release pins one FNN release, and
+[`docs/releasing.md`](docs/releasing.md) has the rule. Verification results only hold for the pinned
+FNN and `@ckb-ccc/fiber` versions recorded in [`docs/scenario-catalog.md`](docs/scenario-catalog.md).
 
 ## Unreleased
 
 ### Added
 
+- **Browser Fiber nodes.** A fiber-js node can join a run as a peer of the lab's nodes.
+  `ctx.startBrowserHost` serves a cross-origin-isolated page with fiber-js and the run's CKB RPC on one
+  origin, `ctx.browserNode` returns the config, chain spec and funded keys to start it with, and
+  `ctx.wsAddress` the address it dials. Each node's P2P port is mapped to `127.0.0.1`, recorded in the
+  run-log as `p2pPort`, and printed by `fiber-lab env` as `wsAddress`. `ctx.mineUntil` mines until a
+  condition holds. `test/browser-node.test.ts` runs a node in headless Chromium that opens a CKB and a
+  RUSD channel and pays over each.
+- **Up to fourteen nodes.** Genesis funds fourteen accounts instead of six. `maxNodesPerScenario` still
+  defaults to five.
+- **`rusd-two-hop`**, a RUSD payment routed across two UDT channels opened by different nodes, and
+  `ctx.rusd` / `ctx.mintRusd`. `fiber-lab env` prints the run's RUSD.
+
+### Changed
+
+- **The Fiber contracts are deployed by a transaction** from the dev-chain faucet during `chain_ready`,
+  instead of being baked into genesis, and nodes find them through `fiber.scripts`. A browser node
+  cannot build a genesis that loads files. The genesis hash changes, and a run-log written by an earlier
+  version cannot be attached to by control commands. The FNN image no longer downloads the contracts.
+- **One RUSD per run.** Every `mint_udt` is issued by the faucet, so all nodes hold the same token. Before,
+  each node issued its own, and a RUSD payment across channels opened by different nodes found no route.
+  The `mint_udt` step's `amount` is now a decimal string.
+
+## 1.2.0
+
+Pins FNN 0.9.1. `1.3.0-rc.2`, on the `next` tag, is the same code pinned to FNN 0.10.0-rc2.
+
+### Added
+
+- **Releases follow Fiber.** Pushing a `v*` tag runs every check against the pinned FNN, then
+  publishes to npm: a stable version to `latest`, a release candidate to `next`. A version that does
+  not fit the pinned FNN is rejected by a unit test and before any `npm publish`.
+- `fiber-lab doctor` prints the FNN version the project will run.
+- The run viewer names the FNN and CKB versions a run used.
 - **The lab drives the chain.** No miner runs by default; blocks are mined through `generate_block`
   only while something is waiting on-chain, so opening a channel takes about 3 s instead of 35 s and
   the chain stands still between steps. New seed actions `mine` and `advance_epochs`, and
@@ -32,6 +66,11 @@ and `@ckb-ccc/fiber` versions recorded in [`docs/scenario-catalog.md`](docs/scen
 - Step expectations gain `error` (a refusal the step must get), `peers`, TLC amounts in balance
   checks (`offered`, `received`) and `flags` on channel checks. New failure reason
   `invoice_cancelled`.
+- **Usable from any codebase.** `fiber-test-lab/test-kit` imports with no configuration under Vitest and
+  `node:test`; `.d.ts` files work under `Bundler` and `NodeNext`. `fiber-lab env`, `node`, `peer`,
+  `chain` and `channel` let a test in any language describe a run and force states on it, with a Python
+  example. A project can have its own `fiber-lab.config.json`, and a scenario with no seed is an
+  environment for an application to run against. `fiber-lab doctor` checks the machine.
 - `fiber-lab images` builds or pulls the images ahead of time, and the GitHub Action caches them.
 - **Up to 5 nodes per scenario**, with a warning above 3; genesis now funds 6 accounts.
 - A Docker-free unit suite: `npm run test:unit`. `npm run test:integration` runs the rest.
@@ -60,6 +99,11 @@ and `@ckb-ccc/fiber` versions recorded in [`docs/scenario-catalog.md`](docs/scen
 
 ### Fixed
 
+- `expectChannelState` reads the channel reserve from the node. It assumed 99 CKB, which reported a
+  500 CKB channel as 499 on FNN 0.10, where the reserve is 100.
+- The run viewer no longer shows `null ✓` for a scenario with step expectations only, or marks a
+  step that failed as the scenario expected. A refused step says what the node refused.
+- A long node name stays inside its circle, and a force-closed channel shows as closed.
 - `expect.reason` now reads payments that fail after being accepted (`failed_error`), which used to
   be reported as a mismatch.
 - A scenario with a top-level `expect` and no payment is rejected instead of passing unchecked.
@@ -70,6 +114,8 @@ and `@ckb-ccc/fiber` versions recorded in [`docs/scenario-catalog.md`](docs/scen
 - The CKB image no longer depends on the Ubuntu 20.04 apt archive, which could fail a fresh build.
 - `peer_offline` no longer misfires for a payer with no channel to the target.
 - `cli/index.ts` is checked out with LF on Windows, so its shebang works.
+- `npx fiber-lab` works on Windows when installed from the package.
+- `up` returns only after gossip has reached every node, so an outside client can route at once.
 - A restarted node keeps working: Docker gives it a new host port, which every endpoint now follows.
 - Paying an invoice waits for gossip like a keysend does, instead of failing with `no path found`
   right after a multi-hop topology comes up.

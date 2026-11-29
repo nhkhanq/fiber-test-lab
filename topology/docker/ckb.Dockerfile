@@ -8,7 +8,7 @@ RUN apt-get -o Acquire::Retries=5 update \
     && apt-get install -y --no-install-recommends ca-certificates curl \
     && rm -rf /var/lib/apt/lists/*
 RUN mkdir -p /fiber-scripts \
-    && for c in auth funding-lock commitment-lock simple_udt xudt_rce always_success; do \
+    && for c in auth funding-lock commitment-lock simple_udt; do \
          curl -fsSL --retry 30 --retry-delay 10 --retry-all-errors \
               -o "/fiber-scripts/$c" "${FIBER_CONTRACTS_URL}/$c" \
          && sleep 3; \

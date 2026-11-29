@@ -14,11 +14,11 @@ tags: [scenario, polling, isolation, cleanup]
 
 **BR-SCN-002:** `channels[].from`/`to` must be within `nodes`. A violation -> a validation error.
 
-**BR-SCN-003:** Each channel's `capacity` must be above the minimum reserve (99 CKB per side) unless the scenario is DELIBERATELY testing a reserve failure — in which case `expect.reason` must reflect that.
+**BR-SCN-003:** Each channel's `capacity` must be above the minimum reserve (99 CKB per side on FNN 0.9, 100 on 0.10) unless the scenario is DELIBERATELY testing a reserve failure — in which case `expect.reason` must reflect that.
 
 **BR-SCN-004:** `expect.reason` is only valid when `expect.status === "failed"`.
 
-**BR-SCN-005:** A scenario must declare at least one expectation, on the scenario or on a step. A top-level `expect` requires at least one `send_payment`. A scenario that checks nothing must not be able to pass.
+**BR-SCN-005:** A scenario with a seed must declare at least one expectation, on the scenario or on a step. A top-level `expect` requires at least one `send_payment`. A scenario with no seed is an environment for something else to test against: `up` accepts it, `test` reports it as failed because nothing was checked. A scenario that checks nothing must not be able to pass.
 
 **BR-SCN-006:** Unknown keys in a scenario are a validation error, and amounts must be exact in base units. `expect.reason` accepts only the categories a classifier can produce.
 
@@ -58,6 +58,8 @@ tags: [scenario, polling, isolation, cleanup]
 
 **BR-POL-005:** A wait for a payment that runs out of time reports `timeout`, with the last status seen. It is not a failure and must never be reported as one: the payment may still settle.
 
+**BR-POL-006:** `up` returns only after gossip has reached every node, so a client outside the lab can route its first payment as soon as `up` does.
+
 ## Cleanup Rules
 
 **BR-CLN-001:** If `up` fails partway through, it must tear down everything it already created (unless `--keep`), leaving no leftover resources.
@@ -71,3 +73,5 @@ tags: [scenario, polling, isolation, cleanup]
 **BR-DET-001:** The same scenario + the same FNN/offckb version must produce the same `expect` result. If it is flaky (passes sometimes, fails other times) -> treat it as a Test Lab bug (usually a missing wait for READY), not as acceptable behavior.
 
 **BR-DET-002:** The FNN binary version + `@ckb-ccc/fiber` version must be pinned. A verified result is only considered valid for the version recorded in `scenario-catalog.md`. The run-log records the versions each run used.
+
+**BR-DET-003:** Every package release pins one FNN release. A stable package pins a stable FNN and is published to `latest`. A release candidate `x.y.z-rc.N` pins the FNN release candidate of the same number and is published to `next`. Details: `docs/releasing.md`.

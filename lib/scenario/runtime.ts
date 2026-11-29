@@ -2,8 +2,8 @@ import { randomBytes } from "node:crypto";
 import { ccc } from "@ckb-ccc/core";
 import type { CkbChain, GenesisFacts, LockScript } from "../ckb/chain";
 import type { GlobalConfig } from "../config";
-import { DEV_FUNDED_KEYS, UDT_ASSET } from "../constants";
-import { killNode, pauseNode, resumeNode, startNode } from "../docker/orchestrator";
+import { UDT_ASSET } from "../constants";
+import { killNode, p2pHostPort, pauseNode, resumeNode, startNode } from "../docker/orchestrator";
 import { toBaseUnits, toHex } from "../fiber/amounts";
 import type { FiberClient } from "../fiber/client";
 import { mintUdt, type UdtScript } from "../fiber/udt";
@@ -212,12 +212,16 @@ export class ScenarioRuntime {
 
   /** Learn each node's identity, and any UDT an earlier `up` minted (for `fiber-lab seed`). */
   async init(): Promise<void> {
+    // A control command attaches to a run in whatever state the last one left it.
+    for (const step of this.#store.data.steps) {
+      const target = (step.input as { node?: string } | null)?.node;
+      if (target === undefined) continue;
+      if (step.action === "kill_node" || step.action === "pause_node") this.#offline.add(target);
+      if (step.action === "start_node" || step.action === "resume_node") this.#offline.delete(target);
+    }
+
     for (const node of this.#scenario.nodes) {
-      const info = (await this.#client.rawCall(node, "node_info")) as {
-        pubkey: string;
-        addresses: string[];
-        default_funding_lock_script: LockScript;
-      };
+      const info = await this.#nodeInfo(node);
       // Prefer /dns4/<node>/... (resolves via docker DNS) — addresses[0] is often 0.0.0.0, which isn't dial-able.
       const address = info.addresses.find((a) => a.startsWith("/dns4/")) ?? info.addresses[0] ?? "";
       this.#nodes[node] = { pubkey: info.pubkey, address, lock: info.default_funding_lock_script };
@@ -228,6 +232,15 @@ export class ScenarioRuntime {
       const script = (step.result as { script?: UdtScript } | null)?.script;
       if (node !== undefined && script !== undefined) this.#udtByNode.set(node, script);
     }
+  }
+
+  /** A node that is down cannot be asked, so fall back on what it said when it was up. */
+  async #nodeInfo(node: string): Promise<{ pubkey: string; addresses: string[]; default_funding_lock_script: LockScript }> {
+    type Info = { pubkey: string; addresses: string[]; default_funding_lock_script: LockScript };
+    if (!this.#offline.has(node)) return (await this.#client.rawCall(node, "node_info")) as Info;
+    const logged = this.#store.data.rpcCalls.find((r) => r.node === node && r.method === "node_info" && r.response !== null);
+    if (logged === undefined) throw new Error(`"${node}" is down and the run-log has no record of it`);
+    return logged.response as Info;
   }
 
   #node(name: string): ResolvedNode {
@@ -299,22 +312,41 @@ export class ScenarioRuntime {
   async #udtFor(node: string, capacity: number): Promise<UdtScript> {
     const existing = this.#udtByNode.get(node);
     if (existing !== undefined) return existing;
-    const key = DEV_FUNDED_KEYS[this.#scenario.nodes.indexOf(node)]!;
-    const { script, txHash } = await mintUdt({
-      chain: this.#chain,
-      genesis: this.#genesis,
-      minterPrivKey: key,
-      amount: BigInt(capacity) * 100n, // 100x the funding amount, as headroom
-      ...this.#probeOptions,
-    });
+    const amount = capacity * 100; // 100x the funding amount, as headroom
+    const { script } = await this.mintUdt(this.#node(node).lock, BigInt(amount), node);
     this.#udtByNode.set(node, script);
-    this.#store.recordStep("mint_udt", { node, amount: capacity * 100, asset: UDT_ASSET }, { script, txHash });
     return script;
   }
 
-  /** The UDT a node minted, or — if it minted none — the one script minted in this run. */
-  #udtScript(node: string): UdtScript | undefined {
-    return this.#udtByNode.get(node) ?? [...this.#udtByNode.values()][0];
+  /** Issue the run's RUSD to any lock: a node's, or an account a browser node funds from. */
+  async mintUdt(to: LockScript, amount: bigint, node?: string): Promise<{ script: UdtScript; txHash: string }> {
+    const step = this.#store.beginStep("mint_udt", { node: node ?? to.args, amount: amount.toString(), asset: UDT_ASSET });
+    try {
+      const result = await mintUdt({ chain: this.#chain, genesis: this.#genesis, to, amount, ...this.#probeOptions });
+      step.end(result);
+      return result;
+    } catch (error) {
+      step.end({ error: messageOf(error) });
+      throw error;
+    }
+  }
+
+  /** The run's one RUSD: every node holds the same token. */
+  get udtScript(): UdtScript {
+    return this.#genesis.rusd;
+  }
+
+  get genesis(): GenesisFacts {
+    return this.#genesis;
+  }
+
+  /** The address a node announced inside the lab's network. */
+  announcedAddress(node: string): string {
+    return this.#node(node).address;
+  }
+
+  lockOf(node: string): LockScript {
+    return this.#node(node).lock;
   }
 
   async #open(request: ChannelRequest): Promise<OpenedChannel> {
@@ -328,7 +360,7 @@ export class ScenarioRuntime {
     const step = this.#store.beginStep("open_channel", { from, to, capacity, asset });
     try {
       step.update({ stage: "connecting to peer" });
-      await this.#client.connectPeer(from, { address: peer.address });
+      await this.#client.rawCall(from, "connect_peer", [{ address: peer.address }]);
       await this.#poll(async () => ((await this.#isConnected(from, to)) ? true : null), `${from} to connect to ${to}`);
 
       const known = new Set(this.#channelsWithPeer(await this.#listChannels(from), to).map((c) => c.channel_id));
@@ -381,6 +413,11 @@ export class ScenarioRuntime {
   /** Open the scenario's declared channels (`fiber-lab up`). */
   async openDeclaredChannels(): Promise<void> {
     for (const channel of this.#scenario.channels) await this.#open(channel);
+    if (this.#scenario.channels.length === 0) return;
+    // A client outside the lab sends its first payment the moment `up` returns.
+    const step = this.#store.beginStep("graph_sync", { nodes: this.#scenario.nodes });
+    for (const node of this.#scenario.nodes) await this.#waitForGraph(node);
+    step.end({ synced: true });
   }
 
   /** Open a channel the scenario did not declare. */
@@ -526,7 +563,7 @@ export class ScenarioRuntime {
         params = { invoice: request.invoice };
       } else {
         params = { target_pubkey: this.#node(to).pubkey, amount: toHex(toBaseUnits(amount, asset)), keysend: true };
-        if (asset === UDT_ASSET) params.udt_type_script = this.#udtScript(from);
+        if (asset === UDT_ASSET) params.udt_type_script = this.#genesis.rusd;
       }
       // send_payment can fail synchronously (insufficient outbound / expired invoice) — record it, don't throw.
       const res = (await this.#client.rawCall(from, "send_payment", [{ ...params, ...request.params }])) as {
@@ -615,7 +652,7 @@ export class ScenarioRuntime {
       }
       if (expiresInSec !== undefined) params.expiry = `0x${expiresInSec.toString(16)}`;
       if (finalExpiryDeltaSec !== undefined) params.final_expiry_delta = toHex(BigInt(finalExpiryDeltaSec) * 1000n);
-      if (asset === UDT_ASSET) params.udt_type_script = this.#udtScript(to);
+      if (asset === UDT_ASSET) params.udt_type_script = this.#genesis.rusd;
 
       const res = (await this.#client.rawCall(to, "new_invoice", [{ ...params, ...request.params }])) as {
         invoice_address: string;
@@ -722,7 +759,7 @@ export class ScenarioRuntime {
     const endpoint = await startNode(container, this.#config);
     if (endpoint !== null) {
       this.#client.setEndpoint(node, endpoint);
-      this.#store.setNodeEndpoint(node, endpoint);
+      this.#store.setNodeEndpoint(node, endpoint, await p2pHostPort(container));
     }
     this.#offline.delete(node);
     await this.#waitForReconnect(node);

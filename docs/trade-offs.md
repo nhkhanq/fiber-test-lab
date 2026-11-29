@@ -33,7 +33,7 @@ Fiber Test Lab đánh đổi có chủ đích để đạt mục tiêu chính: *
 
 ## Kênh single-funded
 
-- Chỉ bên `from` cấp vốn kênh. `capacity` verify = `local + remote balance + 1 reserve (99 CKB)`. Kênh do hai bên cùng cấp vốn sẽ cần công thức khác.
+- Chỉ bên `from` cấp vốn kênh. `capacity` verify = `local + remote balance + 1 reserve` do node báo (99 CKB trên FNN 0.9, 100 CKB trên 0.10). Kênh do hai bên cùng cấp vốn sẽ cần công thức khác.
 
 ## Chi phí thời gian
 
@@ -45,6 +45,11 @@ Fiber Test Lab đánh đổi có chủ đích để đạt mục tiêu chính: *
 - code_hash + cell_dep của `simple_udt`/secp256k1 được **đọc từ block 0 của chain đang chạy**, nên đổi genesis hay đổi version contract không phải sửa hằng số nào.
 - CKB RPC mở port map tạm để mint và sinh block (đóng khi reset). `fiber-lab seed` dùng lại token đã mint trong lần `up` nhờ run-log.
 - Mỗi node cấp vốn kênh UDT tự mint token của riêng nó, nên chưa route được UDT qua nhiều hop.
+
+## Dùng từ dự án khác
+
+- Vitest và `node:test` import được không cần cấu hình. Jest thì không tải trực tiếp được vì không chạy nổi entry TypeScript; suite Jest cần điều khiển qua CLI.
+- macOS mới được kiểm tra phần cài đặt, import và type trên CI, chưa chạy container thật.
 
 ## Bảo trì version
 

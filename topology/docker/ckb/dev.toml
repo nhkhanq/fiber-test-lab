@@ -32,26 +32,6 @@ capacity = 1_048_617_0000_0000
 file = { bundled = "specs/cells/secp256k1_blake160_multisig_all" }
 create_type_id = true
 capacity = 100_000_0000_0000
-[[genesis.system_cells]]
-file = { file = "/fiber-scripts/auth" }
-create_type_id = false
-capacity = 200_000_0000_0000
-[[genesis.system_cells]]
-file = { file = "/fiber-scripts/funding-lock" }
-create_type_id = false
-capacity = 200_000_0000_0000
-[[genesis.system_cells]]
-file = { file = "/fiber-scripts/commitment-lock" }
-create_type_id = false
-capacity = 200_000_0000_0000
-[[genesis.system_cells]]
-file = { file = "/fiber-scripts/simple_udt" }
-create_type_id = false
-capacity = 200_000_0000_0000
-[[genesis.system_cells]]
-file = { file = "/fiber-scripts/xudt_rce" }
-create_type_id = false
-capacity = 200_000_0000_0000
 
 [genesis.system_cells_lock]
 code_hash = "0x0000000000000000000000000000000000000000000000000000000000000000"
@@ -111,6 +91,46 @@ lock.hash_type = "type"
 capacity = 10_000_000_000_00000000
 lock.code_hash = "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8"
 lock.args = "0xde46d359684335a1fb5e8b4bf6ce13cad47f9117"
+lock.hash_type = "type"
+[[genesis.issued_cells]]
+capacity = 10_000_000_000_00000000
+lock.code_hash = "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8"
+lock.args = "0x6dfcb3247f48bca2d08a515f9c65bef34e65b048"
+lock.hash_type = "type"
+[[genesis.issued_cells]]
+capacity = 10_000_000_000_00000000
+lock.code_hash = "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8"
+lock.args = "0x5738a329d6240fdffbd1d42e954f2e75c9534b36"
+lock.hash_type = "type"
+[[genesis.issued_cells]]
+capacity = 10_000_000_000_00000000
+lock.code_hash = "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8"
+lock.args = "0x861503fd5c279b677bc16f5881f38de7b95582ca"
+lock.hash_type = "type"
+[[genesis.issued_cells]]
+capacity = 10_000_000_000_00000000
+lock.code_hash = "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8"
+lock.args = "0x36371bb36c9a5b8e6da104c32e23af88a19bb2a8"
+lock.hash_type = "type"
+[[genesis.issued_cells]]
+capacity = 10_000_000_000_00000000
+lock.code_hash = "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8"
+lock.args = "0x5d382384f19446ac7b5ebe99a7306f1c0bb47cee"
+lock.hash_type = "type"
+[[genesis.issued_cells]]
+capacity = 10_000_000_000_00000000
+lock.code_hash = "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8"
+lock.args = "0x8cfd8504ef18799bd306562f6ded928e30eeb1e3"
+lock.hash_type = "type"
+[[genesis.issued_cells]]
+capacity = 10_000_000_000_00000000
+lock.code_hash = "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8"
+lock.args = "0x48249382cfdc21271f040ae1c67bea0474afe1fc"
+lock.hash_type = "type"
+[[genesis.issued_cells]]
+capacity = 10_000_000_000_00000000
+lock.code_hash = "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8"
+lock.args = "0xe2fa82e70b062c8644b80ad7ecf6e015e5f352f6"
 lock.hash_type = "type"
 
 [params]

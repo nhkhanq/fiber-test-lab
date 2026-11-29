@@ -53,6 +53,8 @@ export const NodeRecordSchema = z.object({
   name: z.string(),
   container: z.string().nullable().default(null),
   endpoint: z.string().nullable().default(null),
+  /** The host port of the node's P2P listener, which also serves WebSocket. */
+  p2pPort: z.number().int().positive().nullable().optional(),
 });
 
 export const RunStatusSchema = z.enum(["running", "completed", "failed", "reset"]);
@@ -219,9 +221,12 @@ export class RunLogStore {
     };
   }
 
-  setNodeEndpoint(name: string, endpoint: string): void {
+  setNodeEndpoint(name: string, endpoint: string, p2pPort?: number | null): void {
     const node = this.#log.nodes.find((n) => n.name === name);
-    if (node !== undefined) node.endpoint = endpoint;
+    if (node !== undefined) {
+      node.endpoint = endpoint;
+      if (p2pPort !== undefined) node.p2pPort = p2pPort;
+    }
     this.#touch();
   }
 
@@ -304,6 +309,11 @@ export async function listRuns(): Promise<RunLog[]> {
     }
   }
   return runs.sort((a, b) => b.startedAt.localeCompare(a.startedAt));
+}
+
+/** The most recent run that finished coming up and has not been reset. */
+export async function latestLiveRun(): Promise<RunLog | null> {
+  return (await listRuns()).find((r) => r.status === "completed" || r.status === "running") ?? null;
 }
 
 /** The scenario's most recent live (non-reset) run — used by `fiber-lab seed` when `--run` is omitted. */

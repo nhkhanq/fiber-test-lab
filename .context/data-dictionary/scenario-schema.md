@@ -159,12 +159,12 @@ Records an entire `fiber-lab up` run so it can be debugged after the containers 
 - Unknown keys are rejected at every level, so a misspelled field fails validation instead of being ignored.
 - `channels[].from`/`to`, and every node named in `seed` (including inside `expect`), must be within `nodes` — otherwise: a clear error, "node X is not declared in nodes".
 - Amounts must be exact in base units: at most 8 decimals for CKB, a whole number for a UDT.
-- A scenario must declare at least one expectation, and a top-level `expect` needs a `send_payment` to describe.
+- A scenario with a seed must declare at least one expectation, and a top-level `expect` needs a `send_payment` to describe. A scenario with no seed is an environment and needs none.
 - `status`, `reason` and `fee` on a step only apply to `send_payment` and `await_payment`; `error` only to the steps that can be refused.
 - `hold`, `finalExpiryDeltaSec`, `waitFor`, `timeoutSec`, `wrongPreimage` and `force` are rejected on any action they do not apply to.
 - `status: inflight` requires `waitFor: inflight`, and `status: timeout` rules it out.
 - A top-level `expect` describes finished payments, so a seed that leaves one in flight must declare `expect` on its steps.
 - The node count must be within `maxNodesPerScenario` and the accounts funded in genesis; a node cannot be named "ckb".
-- `capacity` must be above the minimum reserve (99 CKB per side — see the glossary), or the channel will be rejected.
+- `capacity` must be above the minimum reserve (99 CKB per side on FNN 0.9, 100 on 0.10 — see the glossary), or the channel will be rejected.
 - `expect.reason` may only be set when `expect.status === "failed"`.
 - The scenario's `name` should match its file name, to avoid confusion.

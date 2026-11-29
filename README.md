@@ -1,8 +1,9 @@
 # Fiber Test Lab
 
 Forcing a real Fiber Network failure on demand is one of the hardest things to do reliably:
-you cannot make a peer go offline mid-payment, drain a channel to an exact balance, or expire
-an invoice, on a shared public testnet, and have it happen the same way twice. Fiber Test Lab
+you cannot make a peer go offline mid-payment, drain a channel to an exact balance, expire an
+invoice, hold a payment open across a node restart, or force-close a channel and wait out its
+delay, on a shared public testnet, and have it happen the same way twice. Fiber Test Lab
 solves this by reproducing every one of those failure modes deterministically, using real
 Fiber Network Node (FNN) processes and a real CKB devnet running entirely on your own machine.
 
@@ -23,7 +24,8 @@ Diagnostics Infrastructure).
 ## What Fiber Test Lab does
 
 1. Declare a scenario: a YAML file listing the nodes, the channels between them, a sequence of
-   seed actions (a payment, an invoice, a killed node), and the expected outcome.
+   seed actions (a payment, a held invoice, a killed node, a force-close), and the expected
+   outcome.
 2. Run it: `fiber-lab up <scenario>` generates a Docker Compose topology for that scenario,
    starts real FNN nodes and a CKB devnet in an isolated network, and waits for every node to
    report healthy.
@@ -49,6 +51,7 @@ is meant to cover. The architecture and design rationale follow below the table 
 - Design notes
 - Requirements
 - Installation
+- Using it from your project
 - Pinned versions
 - Quick start with the CLI
 - CLI command reference
@@ -131,10 +134,23 @@ was a real one, not an assumption about what Fiber's error might look like.
 **Why a self-built CKB devnet instead of a shared testnet.** Determinism requires control over
 every account, every balance, and every block. A shared devnet or public testnet cannot
 guarantee that a channel has exactly the outbound balance a scenario needs, or that a peer
-can be forced offline at the exact moment a payment is in flight. Each `up` bakes its own CKB
+can be forced offline at the exact moment a payment is in flight. Each `up` builds its own CKB
 genesis, funds accounts directly from it, and runs on an isolated Docker network named after
 its run-id, so two runs of the same scenario never interfere with each other and always start
 from the same state.
+
+**Why the Fiber contracts are deployed by a transaction, not baked into genesis.** A browser Fiber
+node (fiber-js, compiled to wasm) builds genesis from the chain spec it is handed as a string, and
+cannot read files. A chain spec that loads contract binaries from disk therefore gives it a genesis
+that is not the lab's, and it never starts. So the genesis holds only CKB's bundled cells and the
+funded accounts, and `up` deploys `auth`, `funding-lock`, `commitment-lock` and `simple_udt` in one
+transaction from the dev-chain faucet, as a testnet does. Every node is told where they are through
+`fiber.scripts`. The deployed cells sit under a lock nobody can sign for.
+
+**Why there is one RUSD per run.** Every RUSD in a run is issued by the faucet, so a token minted to
+one node is the same token as one minted to another, and a RUSD payment can cross more than one
+channel. When each node issued its own, two channels opened by different nodes carried two
+different tokens and a multi-hop RUSD payment found no route.
 
 **Why the lab mines the blocks itself.** No miner runs in the devnet by default. Blocks exist only
 when the lab asks for them through `generate_block`, which is the approach FNN's own end-to-end
@@ -162,10 +178,14 @@ reference below for the full classification table.
 ## Requirements
 
 - Docker with Compose v2 available as `docker compose`.
-- Node.js 20 or later.
+- Node.js 20.6 or later.
 - Enough local resources to run one CKB devnet plus the scenario's FNN nodes per active
   scenario. Scenarios do not share containers with each other. Three nodes is the comfortable
-  size; up to five are allowed, and a scenario above three prints a warning.
+  size; up to five are allowed by default, a project can raise that to fourteen (the accounts genesis
+  funds), and a scenario above three prints a warning. Eight nodes take about three minutes to come
+  up and need roughly 1 GB of memory.
+
+`fiber-lab doctor` checks all of this and says what is missing.
 
 No separate build step is required. The package ships TypeScript source and runs directly
 through `tsx`, which is installed as a regular dependency.
@@ -175,8 +195,19 @@ through `tsx`, which is installed as a regular dependency.
 Install the package into any Node.js project:
 
 ```bash
-npm install fiber-test-lab
+npm install --save-dev fiber-test-lab
 ```
+
+Each release pins one FNN release, and the npm tags mean the same as they do for
+`@nervosnetwork/fiber-js`:
+
+| Command | Runs |
+|---|---|
+| `npm install --save-dev fiber-test-lab` | The current stable FNN release (tag `latest`) |
+| `npm install --save-dev fiber-test-lab@next` | The newest FNN release candidate (tag `next`) |
+
+`npx fiber-lab doctor` prints the FNN version a project will run. To run a different FNN release with
+the same package, set `fnnVersion` (see [Configuration](#configuration)).
 
 This adds two things to the project:
 
@@ -186,6 +217,121 @@ This adds two things to the project:
 Docker is required on the machine actually running the scenarios (the developer's machine or
 a CI runner), not on the machine that only imports `fiber-test-lab/test-kit` as a type or
 build dependency.
+
+## Using it from your project
+
+There are three ways in, and all of them drive the same real nodes.
+
+### From a JavaScript or TypeScript test
+
+`fiber-test-lab/test-kit` needs no configuration under Vitest or `node:test`, from TypeScript or
+plain JavaScript. CommonJS code reaches it through `await import()`. Types ship as `.d.ts` files and
+work under `Bundler` and `NodeNext` resolution.
+
+```typescript
+import { test } from "node:test";
+import { expectBalance, setupScenario } from "fiber-test-lab/test-kit";
+
+test("a tip reaches the creator", async () => {
+  const ctx = await setupScenario({
+    name: "tip",
+    nodes: ["fan", "creator"],
+    channels: [{ from: "fan", to: "creator", capacity: 500 }],
+  });
+  try {
+    await ctx.pay("fan", "creator", 25);
+    await expectBalance(ctx, { node: "creator", local: 25 });
+  } finally {
+    await ctx.reset();
+  }
+});
+```
+
+Jest cannot load the package directly, because its module system cannot run the TypeScript entry. A
+Jest suite can drive the lab through the CLI, as below.
+
+### From any other language
+
+Everything a test needs is a CLI command that prints JSON. `fiber-lab up <scenario> --json` returns an
+`environment` object with each node's RPC endpoint, pubkey, funded key and WebSocket address, the CKB
+endpoint, the deployed contracts and the run's RUSD. `fiber-lab env` prints the same again, as JSON or `KEY=value` lines. Your test then
+talks to the nodes over JSON-RPC, and forces states through `fiber-lab node`, `peer`, `chain` and
+`channel`, each of which lands in the run-log.
+
+`examples/python/test_payments.py` is a complete example using only the Python standard library.
+
+### As an environment for your application
+
+A scenario with no `seed` needs no expectations: it brings up nodes and channels and leaves them for
+your application. `fiber-lab up` returns once gossip has reached every node, so the first payment your
+code sends can already route. If your application opens channels itself, set `chain.mining: auto` so
+that blocks keep coming.
+
+```yaml
+name: my-app-env
+nodes: [wallet, merchant]
+channels:
+  - { from: wallet, to: merchant, capacity: 500 }
+chain:
+  mining: auto
+```
+
+### From a browser Fiber node
+
+A browser node (`@nervosnetwork/fiber-js`) can join a run as a peer of the lab's nodes, funded from a
+devnet account no node uses. The lab gives it a page to run in, the config and chain spec to start
+with, and each node's address as seen from the host over WebSocket. Fiber-js must be the same release
+as the FNN the lab runs.
+
+```typescript
+import { createRequire } from "node:module";
+import { dirname } from "node:path";
+import { chromium } from "playwright";
+import { setupScenario } from "fiber-test-lab/test-kit";
+
+const ctx = await setupScenario({ name: "browser-peer", nodes: ["alice"] });
+const host = await ctx.startBrowserHost({
+  fiberJsDir: dirname(createRequire(import.meta.url).resolve("@nervosnetwork/fiber-js")),
+});
+const node = ctx.browserNode({ ckbRpcUrl: host.ckbRpcUrl }); // config, chainSpec, keys, lock
+await ctx.mintRusd(node.lock, 1_000_000); // optional: RUSD for a UDT channel
+
+const page = await (await chromium.launch()).newPage();
+await page.goto(host.url);
+// In the page: import("/fiber-js/index.js"), then
+//   new Fiber().start(node.config, node.fiberSecretKey, node.ckbSecretKey, node.chainSpec, "info", "/prefix")
+// and connect_peer({ address: ctx.wsAddress("alice") }).
+// Nothing mines on its own in manual mode, so wait for the browser's channel with ctx.mineUntil.
+```
+
+- `startBrowserHost` serves a cross-origin-isolated page on `127.0.0.1` (fiber-js needs
+  `SharedArrayBuffer`), fiber-js under `/fiber-js/`, and the run's CKB RPC at `/ckb`, so the node
+  reaches CKB from its own origin without CORS.
+- `browserNode({ account })` takes funded accounts from the end of the pool, so it never shares a key
+  with a node; account 0 is the last one.
+- `wsAddress(node)` is `/ip4/127.0.0.1/tcp/<mapped P2P port>/ws/p2p/<peer id>`. FNN serves
+  WebSocket on its P2P port. The port changes when a node restarts, and `fiber-lab env` prints it as
+  `wsAddress` (`FIBER_LAB_NODE_<NAME>_WS`).
+- `test/browser-node.test.ts` is a complete example: a node in headless Chromium opens a CKB and a
+  RUSD channel to a lab node and pays an invoice over each.
+
+### Configuration
+
+Each layer overrides the one before it:
+
+1. The defaults shipped with the package.
+2. `fiber-lab.config.json` in the working directory, so a project in any language can have one.
+3. Environment variables: `FIBER_LAB_FNN_VERSION`, `FIBER_LAB_IMAGE_REGISTRY`,
+   `FIBER_LAB_POLL_INTERVAL_MS`, `FIBER_LAB_POLL_TIMEOUT_MS`, `FIBER_LAB_BLOCK_INTERVAL_MS`,
+   `FIBER_LAB_MAX_NODES`.
+4. `setupScenario(scenario, { config: { ... } })`.
+
+```json
+{ "fnnVersion": "0.9.1", "pollTimeoutMs": 90000, "maxNodesPerScenario": 6 }
+```
+
+The keys are `pollIntervalMs`, `pollTimeoutMs`, `blockIntervalMs`, `dockerNetworkPrefix`, `fnnVersion`,
+`imageRegistry`, `logLevel`, `keepRunOnFailure` and `maxNodesPerScenario`. An unknown key is an error.
 
 ## Pinned versions
 
@@ -198,7 +344,18 @@ version, results should be re-verified before being trusted.
 | Fiber Network Node (FNN) | 0.9.1 (commit 9a561b3) |
 | `@ckb-ccc/core` and `@ckb-ccc/fiber` | 0.0.0-canary-20260330023358 |
 | CKB devnet image | nervos/ckb v0.207.0 |
-| Node.js | 20 or later |
+| Node.js | 20.6 or later |
+
+All 17 built-in scenarios pass on each FNN release the package is published for:
+
+| FNN | Package | Install |
+|---|---|---|
+| 0.9.1 | 1.2.0 | `fiber-test-lab` |
+| 0.10.0-rc2 | 1.3.0-rc.2 | `fiber-test-lab@next` |
+
+The channel reserve differs between these releases: 99 CKB on FNN 0.9 and 100 CKB on 0.10, so a
+500 CKB channel opens with 401 CKB of outbound balance on one and 400 on the other. A test that has
+to hold on both should assert a change (`localDelta`) or a range, as the built-in scenarios do.
 
 ## Quick start with the CLI
 
@@ -237,8 +394,8 @@ version and shared by every run.
 
 - `<scenario>` is a built-in scenario name (see Built-in scenarios) or a path to a `.yaml`
   file, resolved relative to the current working directory.
-- `--json` prints `{ "runId": string, "network": string, "nodes": NodeRecord[] }` instead of
-  just the run-id.
+- `--json` prints `{ "runId": string, "network": string, "nodes": NodeRecord[], "environment": Environment }`
+  instead of just the run-id. `environment` is what `fiber-lab env --json` prints.
 - `--keep` leaves the containers running if the run fails, instead of tearing them down, so
   the state can be inspected with `docker logs` or `fiber-lab logs`.
 
@@ -270,7 +427,7 @@ run-id is given. Removes containers, the isolated network and the run's working 
 run-log JSON file is kept so it remains available for later inspection.
 
 - `--images` also deletes the images the lab has built, including the per-run images that
-  versions before 1.2 left behind.
+  older versions left behind.
 - `--json` prints `{ "cleaned": string[], "images": string[] }`.
 
 ### test
@@ -292,6 +449,38 @@ scenario is validated before the first one starts.
 Exit code 0 means everything passed, 3 that at least one scenario ran but did not match its
 expectations, and 2 that at least one could not run at all, which takes priority because it means
 the results cannot be trusted.
+
+### env
+
+```bash
+fiber-lab env [run-id] [--json] [--dotenv]
+```
+
+Prints what a client needs to use a run: each node's RPC endpoint, pubkey, lock and funded devnet key,
+and the CKB endpoint and genesis hashes. Without a run-id it uses the most recent run still up.
+`--dotenv` prints `KEY=value` lines such as `FIBER_LAB_NODE_ALICE_RPC`.
+
+### node, peer, chain, channel
+
+```bash
+fiber-lab node <kill|start|pause|resume> <node> [--run <run-id>] [--json]
+fiber-lab peer <disconnect|connect> <from> <to> [--run <run-id>] [--json]
+fiber-lab chain <tip|mine|epochs> [count] [--run <run-id>] [--json]
+fiber-lab channel <open|close> <from> <to> [capacity] [--force] [--run <run-id>] [--json]
+```
+
+Force a state on a run from outside it, at the moment a test needs it. They do what the seed actions
+of the same names do, and record the same steps in the run-log. Without `--run` they act on the most
+recent run still up.
+
+### doctor
+
+```bash
+fiber-lab doctor [--json]
+```
+
+Checks Node.js, the Docker daemon and Compose, and exits 2 if any of them is missing. It also prints
+the FNN version the project will run.
 
 ### images
 
@@ -338,12 +527,23 @@ lines, `wait_ready` counts containers as they go healthy, `open_channel` names t
 Because the page only reloads when the run-log changes, a finished run's tab will not pick up
 changes to the viewer's own code — hard-refresh while working on it.
 
+### list
+
+```bash
+fiber-lab list [--json]
+```
+
+Lists every available scenario (built-in scenarios plus any in the current directory's
+`topology/scenarios`, if present) with its description, and every run recorded in
+`.fiber-lab/runs` with its status. A scenario file that fails validation is still listed, with
+`valid: false` and the validation error, instead of crashing the command.
+
 ## Run viewer
 
-![The run viewer: stat tiles, a channel topology graph with a scrubber, a step timeline and an RPC table](docs/images/run-viewer.png)
+![The run viewer showing hold-invoice-settle on FNN 0.10.0-rc2: stat tiles, a channel topology graph with a scrubber, a step timeline and an RPC table](docs/images/run-viewer.png)
 
-The same report renders two ways: `logs --html` writes it to a file, `ui` serves it live. Both
-show
+The same report renders two ways: `logs --html` writes it to a file, `ui` serves it live. The header
+names the FNN and CKB versions the run used, since a result only holds for those. Both show
 
 - a **topology graph** — one SVG edge per channel, split where the liquidity actually sits. Each
   segment wears the colour of the node holding it (colour follows the node, not the side of the
@@ -355,6 +555,11 @@ show
 - an **RPC table** — every call with a latency bar and duration, filterable by node, by method, by
   text, or down to errors only, and expandable to the raw params and response;
 - **stat tiles** for status, expectation, duration, call count and slowest call.
+
+A step that fails on purpose is not marked as a problem. When a scenario expects a refusal or a failed
+payment and gets it, as `hold-invoice-settle` does with an early and a wrong settle, the step passes
+and its line says what the node refused. After a one-sided close the channel shows as closed even
+while the other node still reports `ChannelReady`.
 
 The palette is the dataviz reference palette, checked with its validator across all node pairs in
 both light and dark mode (worst CVD ΔE 9.2 / 9.4). Status never rides on colour alone — every step
@@ -388,17 +593,6 @@ import { buildReportModel, renderReport, RunLogStore } from "fiber-test-lab/repo
 const log = await RunLogStore.load(runId)
 await writeFile("report.html", renderReport(buildReportModel(log)))
 ```
-
-### list
-
-```bash
-fiber-lab list [--json]
-```
-
-Lists every available scenario (built-in scenarios plus any in the current directory's
-`topology/scenarios`, if present) with its description, and every run recorded in
-`.fiber-lab/runs` with its status. A scenario file that fails validation is still listed, with
-`valid: false` and the validation error, instead of crashing the command.
 
 ## Scenario file reference
 
@@ -459,8 +653,9 @@ Validation rules enforced before any Docker resource is created:
 - `expect.reason` can only be set when `expect.status` is `failed`.
 - Unknown keys are rejected, so a misspelled field fails instead of being ignored.
 - Amounts must be exact: at most 8 decimals for CKB, whole units for a UDT.
-- A scenario must declare at least one expectation, and a top-level `expect` needs a
-  `send_payment` to describe.
+- A scenario with a seed must declare at least one expectation, and a top-level `expect` needs a
+  `send_payment` to describe. A scenario with no seed is an environment for something else to
+  test against; `fiber-lab test` refuses to count one as a pass.
 
 Amounts are interpreted in CKB units for the `CKB` asset, and in raw token units for `RUSD`.
 
@@ -512,7 +707,8 @@ and the run-log records the result of each one on its step.
 ```
 
 Every amount is either an exact number or a `{ min, max }` range, in CKB or in base units for a
-UDT. `local` and `remote` are FNN's channel balances, which exclude the 99 CKB reserve. Omitting
+UDT. `local` and `remote` are FNN's channel balances, which exclude the channel reserve (see
+[Pinned versions](#pinned-versions)). Omitting
 `peer` sums across all of the node's channels in that asset. The `*Delta` forms compare with the
 state just before the step ran, so an `assert` step cannot use them. State checks are polled until
 they hold or `pollTimeoutMs` runs out, since balances settle a moment after a payment reports
@@ -562,6 +758,7 @@ without a file path.
 | `two-hop-route` | alice, bob, charlie | succeeded, routeHops: 1 | A payment routed through one intermediary. Verified by a non-zero routing fee. |
 | `round-trip` | alice, bob | succeeded | Two payments over the same channel in opposite directions. |
 | `multi-asset` | alice, bob | succeeded | A payment in RUSD (sUDT) over a UDT-funded channel; the seeder mints the token before opening the channel. |
+| `rusd-two-hop` | alice, bob, charlie | succeeded, routeHops: 1 | A RUSD payment routed through Bob, over two UDT channels opened by different nodes: every node holds the run's one RUSD. |
 | `insufficient-capacity` | alice, bob | failed, reason: insufficient_outbound | A payment larger than the sender's outbound balance. |
 | `channel-drain` | alice, bob | failed, reason: insufficient_outbound | Five payments in sequence; the first four succeed and deplete outbound liquidity until the fifth fails. |
 | `two-hop-bottleneck` | alice, bob, charlie | failed, reason: no_route_found | The intermediary hop's channel capacity is too small to forward the payment. |
@@ -574,6 +771,74 @@ without a file path.
 | `peer-reconnect` | alice, bob | per step | Payments fail while disconnected and work again after reconnecting. |
 | `restart-during-hold` | member, hub, organizer | per step | A held payment survives a restart of the receiver, and settles while the payer is down. |
 | `frozen-peer` | alice, bob | per step | A payment to a frozen peer is reported as a timeout, then completes when the peer wakes. |
+
+### The lifecycle scenarios in the run viewer
+
+Each report below comes from a run on FNN 0.10.0-rc2, and the same scenarios pass on FNN 0.9.1.
+
+<details>
+<summary><code>hold-invoice-settle</code>: a held payment, two refused settles, then the real one</summary>
+
+The payment locks across two hops. An early settle and a wrong preimage are refused, and the true
+preimage pays it out.
+
+![Run viewer for hold-invoice-settle: 15 step checks passed, with two settle_invoice steps refused as expected](docs/images/hold-invoice-settle.png)
+
+</details>
+
+<details>
+<summary><code>hold-invoice-cancel</code>: the receiver cancels and the payer gets the money back</summary>
+
+The payment reports `Failed` with `invoice_cancelled`, and the balances return to where they started.
+
+![Run viewer for hold-invoice-cancel: 10 step checks passed, with balances back at 900 CKB on each channel](docs/images/hold-invoice-cancel.png)
+
+</details>
+
+<details>
+<summary><code>channel-close</code>: a cooperative close</summary>
+
+Both nodes reach `Closed`, and each side's on-chain amount is checked.
+
+![Run viewer for channel-close: 5 step checks passed, with the channel shown as Closed](docs/images/channel-close.png)
+
+</details>
+
+<details>
+<summary><code>channel-force-close</code>: a unilateral close paid out after the delay</summary>
+
+`advance_epochs` jumps the commitment delay, then both sides' on-chain payouts are checked.
+
+![Run viewer for channel-force-close: 4 step checks passed, with the channel shown as Closed](docs/images/channel-force-close.png)
+
+</details>
+
+<details>
+<summary><code>peer-reconnect</code>: payments stop while disconnected and resume on the same channel</summary>
+
+The payment made while the peers are disconnected fails as the scenario expects.
+
+![Run viewer for peer-reconnect: 7 step checks passed, with a failed payment between two successful ones](docs/images/peer-reconnect.png)
+
+</details>
+
+<details>
+<summary><code>restart-during-hold</code>: held payments survive a restart</summary>
+
+One payment survives a restart of the receiver, and another settles while the payer is down.
+
+![Run viewer for restart-during-hold: 14 step checks passed across two held payments and two node restarts](docs/images/restart-during-hold.png)
+
+</details>
+
+<details>
+<summary><code>frozen-peer</code>: a timeout is not a failure</summary>
+
+A payment to a frozen node is reported as timed out, then succeeds when the node resumes.
+
+![Run viewer for frozen-peer: 3 step checks passed, with a timed out payment that later succeeds](docs/images/frozen-peer.png)
+
+</details>
 
 ## Writing a custom scenario
 
@@ -632,7 +897,7 @@ import {
 ```typescript
 function setupScenario(
   input: string | ScenarioInput,
-  options?: { keep?: boolean },
+  options?: { keep?: boolean; config?: Partial<GlobalConfig> },
 ): Promise<ScenarioContext>
 ```
 
@@ -647,6 +912,7 @@ Parameters:
   scenario), or a scenario object with the same shape, validated by the same rules.
 - `options.keep` -- when `true`, containers are left running after a runtime failure for
   debugging, instead of being torn down.
+- `options.config` -- settings for this run only; see Configuration.
 
 Returns a `ScenarioContext`.
 
@@ -698,6 +964,12 @@ interface ScenarioContext {
   advanceEpochs(epochs: number): Promise<bigint>;
   balances(node: string, options?: { peer?: string; asset?: Asset }): Promise<ChannelBalances>;
   onchainCapacity(node: string): Promise<bigint>;
+  mineUntil<T>(probe: () => Promise<T | null | undefined>, options?: { label?: string; timeoutMs?: number }): Promise<T>;
+  readonly rusd: UdtScript;
+  mintRusd(to: string | LockScript, amount: number | bigint): Promise<{ txHash: string }>;
+  wsAddress(node: string): string;
+  startBrowserHost(options: { fiberJsDir: string; port?: number }): Promise<BrowserHost>;
+  browserNode(options: { ckbRpcUrl: string; account?: number }): BrowserNodeSetup;
   reset(): Promise<void>;
 }
 ```
@@ -742,6 +1014,11 @@ interface ScenarioContext {
   the seed actions of those names. A restarted node gets a new host port; `endpoints` follows it.
 - `mine`, `advanceEpochs` -- move the chain and return the new tip.
 - `balances`, `onchainCapacity` -- read current balances, in base units.
+- `mineUntil` -- mines until `probe` returns a value, for anything the lab does not wait for itself,
+  such as a channel a browser node opens.
+- `rusd`, `mintRusd` -- the run's one RUSD script, and issuing it to a node or to any lock.
+- `wsAddress`, `startBrowserHost`, `browserNode` -- run a browser Fiber node against the lab (see
+  [From a browser Fiber node](#from-a-browser-fiber-node)).
 - `reset()` -- tears down every Docker resource for this run. Does not delete the run-log file.
 
 ### expectPaymentSucceeds
@@ -825,8 +1102,8 @@ Parameters:
 - `expected.status` -- the expected `state_name`, for example `"ChannelReady"`. When given,
   this function polls until the channel reaches that state or the timeout elapses.
 - `expected.capacity` -- the expected total channel capacity in CKB. Computed as the sum of
-  the channel's local and remote balances plus the fixed reserve (99 CKB), since `FNN`'s
-  `list_channels` response does not include the original funding amount directly.
+  the channel's local and remote balances plus the reserve the node reports in `node_info`, since
+  `FNN`'s `list_channels` response does not include the original funding amount directly.
 
 What it verifies: that a channel reached a specific lifecycle state (most commonly
 `ChannelReady`) and, optionally, that it was funded with the expected capacity.
@@ -976,7 +1253,7 @@ run-logs, HTML reports and JUnit file as an artifact:
 
 ```yaml
 - uses: actions/checkout@v4
-- uses: nhkhanq/fiber-test-lab@canary
+- uses: nhkhanq/fiber-test-lab@v1.2.0
   with:
     scenarios: ./scenarios/checkout.yaml   # or all: "true", or tags: "smoke payment"
 ```

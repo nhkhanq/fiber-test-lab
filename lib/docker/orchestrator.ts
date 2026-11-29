@@ -1,9 +1,20 @@
 import { randomBytes } from "node:crypto";
-import { access, mkdir, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { CkbChain, type GenesisFacts } from "../ckb/chain";
+import { deployFiberContracts, type ContractName } from "../ckb/deploy";
 import type { GlobalConfig } from "../config";
-import { CKB_RPC_PORT, CKB_SERVICE, CKB_VERSION, FNN_RPC_PORT, RECOMMENDED_MAX_NODES, WORK_DIR } from "../constants";
+import {
+  CKB_RPC_PORT,
+  CKB_SERVICE,
+  CKB_VERSION,
+  FIBER_CONTRACTS,
+  FIBER_CONTRACTS_DIR,
+  FNN_P2P_PORT,
+  FNN_RPC_PORT,
+  RECOMMENDED_MAX_NODES,
+  WORK_DIR,
+} from "../constants";
 import { RunFailedError } from "../errors";
 import { generateNodeConfigs } from "../fiber/nodeConfig";
 import { listRuns, RunLogStore, type NodeRecord } from "../runlog/store";
@@ -15,6 +26,7 @@ import {
   renderComposeYaml,
   type ComposeProject,
 } from "../../topology/compose.template";
+import { assertDockerReady } from "./doctor";
 import { docker, DockerError, type DockerResult, type LineHandler } from "./exec";
 import { ensureImages, type LabImages } from "./images";
 
@@ -175,10 +187,33 @@ export function printKeepGuidance(runId: string): void {
   console.error(`Keeping run ${runId} for debugging — see \`fiber-lab logs ${runId}\` or clean up with \`fiber-lab reset ${runId}\`.`);
 }
 
-async function hostEndpoint(container: string, port: number): Promise<string | null> {
+export async function hostPort(container: string, port: number): Promise<number | null> {
   const r = await docker(["port", container, String(port)]);
-  const hostPort = r.stdout.trim().split("\n")[0]?.match(/:(\d+)$/)?.[1];
-  return hostPort ? `http://127.0.0.1:${hostPort}` : null;
+  const mapped = r.stdout.trim().split("\n")[0]?.match(/:(\d+)$/)?.[1];
+  return mapped ? Number(mapped) : null;
+}
+
+async function hostEndpoint(container: string, port: number): Promise<string | null> {
+  const mapped = await hostPort(container, port);
+  return mapped === null ? null : `http://127.0.0.1:${mapped}`;
+}
+
+/** The host port a node's P2P listener is reachable on; FNN serves WebSocket on the same port. */
+export function p2pHostPort(container: string): Promise<number | null> {
+  return hostPort(container, FNN_P2P_PORT);
+}
+
+async function copyContracts(container: string, runId: string): Promise<Record<ContractName, Uint8Array>> {
+  const dir = join(WORK_DIR, runId, "contracts");
+  await mkdir(dir, { recursive: true });
+  const binaries = {} as Record<ContractName, Uint8Array>;
+  for (const name of FIBER_CONTRACTS) {
+    const target = join(dir, name);
+    const r = await docker(["cp", `${container}:${FIBER_CONTRACTS_DIR}/${name}`, target]);
+    if (r.code !== 0) throw new DockerError(`Could not copy the ${name} contract out of ${container}`, r.stderr);
+    binaries[name] = new Uint8Array(await readFile(target));
+  }
+  return binaries;
 }
 
 /** ` Container flab_<run>_ckb  Started` — compose's progress lines. Anything that does not match
@@ -282,10 +317,18 @@ async function startChain(run: RunContext, project: ComposeProject): Promise<{ c
   const step = store.beginStep("chain_ready", { mining: run.scenario.chain.mining });
   try {
     const chain = new CkbChain({ endpoint, blockIntervalMs: config.blockIntervalMs, logger: store.recordRpc });
-    const genesis = await chain.genesis();
-    const tip = await chain.mine(1);
-    await chain.syncIndexer();
-    step.end({ genesis: genesis.hash, tip: tip.toString() });
+    const block0 = await chain.genesis();
+    await chain.mine(1);
+    step.update({ stage: "deploying the Fiber contracts" });
+    const genesis = await deployFiberContracts({
+      chain,
+      genesis: block0,
+      binaries: await copyContracts(container, runId),
+      timeoutMs: config.pollTimeoutMs,
+      probeIntervalMs: config.pollIntervalMs,
+    });
+    const tip = await chain.tip();
+    step.end({ genesis: genesis.hash, tip: tip.toString(), facts: genesis });
     return { chain, genesis };
   } catch (error) {
     step.end({ error: error instanceof Error ? error.message : String(error) });
@@ -308,8 +351,7 @@ async function bringUp(run: RunContext): Promise<UpResult> {
     const endpoint = await hostEndpoint(containerName(config, runId, node), FNN_RPC_PORT);
     if (endpoint === null) throw new DockerError(`The RPC port of "${node}" is not mapped`);
     endpoints[node] = endpoint;
-    const record = store.data.nodes.find((n) => n.name === node);
-    if (record) record.endpoint = endpoint;
+    store.setNodeEndpoint(node, endpoint, await p2pHostPort(containerName(config, runId, node)));
   }
   await store.save();
 
@@ -332,6 +374,7 @@ export async function up(
   config: GlobalConfig,
   opts: { keep?: boolean } = {},
 ): Promise<UpResult> {
+  await assertDockerReady();
   const runId = await uniqueRunId(config);
   const network = networkName(config, runId);
   const nodes: NodeRecord[] = [CKB_SERVICE, ...scenario.nodes].map((name) => ({

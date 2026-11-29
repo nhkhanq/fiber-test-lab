@@ -9,6 +9,7 @@ import {
   FNN_BASE_DIR,
   FNN_GOSSIP_NETWORK_INTERVAL_MS,
   FNN_GOSSIP_STORE_INTERVAL_MS,
+  FNN_P2P_PORT,
   FNN_RPC_PORT,
   FNN_SECRET_KEY_PASSWORD,
   FNN_WATCHTOWER_CHECK_INTERVAL_SECONDS,
@@ -124,7 +125,8 @@ export function buildComposeProject(
       },
       volumes: [`${fnnNodeDir(runId, node)}:${FNN_BASE_DIR}`],
       command: ["-d", FNN_BASE_DIR, "-c", `${FNN_BASE_DIR}/config.yml`],
-      ports: [`127.0.0.1::${FNN_RPC_PORT}`],
+      // P2P is mapped too, so a browser node on the host can dial a lab node over WebSocket.
+      ports: [`127.0.0.1::${FNN_RPC_PORT}`, `127.0.0.1::${FNN_P2P_PORT}`],
       healthcheck: fnnHealthcheck(),
     };
   }
