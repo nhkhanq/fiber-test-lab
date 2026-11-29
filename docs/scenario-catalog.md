@@ -12,6 +12,16 @@ Danh mục scenario của Fiber Test Lab kèm **kết quả verify thật** và 
 | CKB (devnet) | **v0.207.0** (`nervos/ckb`) | khớp genesis offckb 0.4.7 |
 | Node.js | ≥ 20 | chạy trực tiếp bằng `tsx`, không build |
 
+### Các bản FNN đã verify
+
+| FNN | Package | Kết quả 16 scenario |
+|---|---|---|
+| 0.9.1 | `fiber-test-lab@1.2.0` (`latest`) | Đạt 16/16 trên máy local và CI |
+| 0.10.0-rc1 | không phát hành | Đạt 16/16 trên máy local và CI |
+| 0.10.0-rc2 | `fiber-test-lab@1.3.0-rc.2` (`next`) | Đạt 16/16 trên máy local và CI, 2026-11-09 |
+
+Số dư ghi trong từng scenario bên dưới đo trên FNN 0.9.1. Từ 0.10 reserve là 100 CKB, nên `local` của bên mở kênh thấp hơn 1 CKB so với các số này. Ảnh report của 7 scenario lifecycle chụp trên 0.10.0-rc2 nằm trong README, mục Built-in scenarios.
+
 ## Global config (`fiber-lab.config.ts`)
 
 | Setting | Giá trị | Ý nghĩa |
@@ -37,7 +47,7 @@ Viewer chỉ **đọc** run-log, không gọi RPC vào node — sau `reset` cont
 ## Giới hạn
 
 - **Tối đa 5 node/scenario** — trên 3 node sẽ in cảnh báo; genesis pre-fund 6 account (10 tỷ CKB/node).
-- **Kênh single-funded** — chỉ bên `from` cấp vốn; `capacity` verify = `local+remote balance + reserve(99 CKB)`.
+- **Kênh single-funded** — chỉ bên `from` cấp vốn; `capacity` verify = `local+remote balance + reserve` do node báo (99 CKB trên FNN 0.9, 100 CKB trên 0.10).
 - **Devnet ≠ mainnet** — xem `docs/trade-offs.md`.
 
 ## Scenarios
@@ -96,7 +106,13 @@ Payment dùng keysend (`target_pubkey` + `amount`) trừ khi scenario tạo invo
 - **Topology:** alice → bob (1 kênh **UDT/RUSD**, capacity 10000 đơn vị token).
 - **Seed:** alice trả bob 100 RUSD (sUDT).
 - **Expect:** `status: succeeded`.
-- **Kết quả thật:** seeder tự **mint sUDT** cho alice (owner = lock hash key genesis) qua @ckb-ccc → mở kênh với `funding_udt_type_script` → `send_payment` kèm `udt_type_script` (đơn vị token, KHÔNG ×1e8) → **Success** (E8-4). `RUSD` ↔ script `simple_udt` code_hash `0xe1e354…` (hash_type data), FNN nhận diện qua `ckb.udt_whitelist`.
+- **Kết quả thật:** seeder tự **mint sUDT** cho alice qua @ckb-ccc, người phát hành là **faucet** của dev chain (args = lock hash của faucet), nên mọi node trong run giữ cùng một RUSD → mở kênh với `funding_udt_type_script` → `send_payment` kèm `udt_type_script` (đơn vị token, KHÔNG ×1e8) → **Success** (E8-4). `RUSD` ↔ script `simple_udt` (hash_type data) do giao dịch deploy ở bước `chain_ready` tạo ra, FNN nhận diện qua `ckb.udt_whitelist`.
+
+### `rusd-two-hop`
+- **Topology:** alice → bob và bob → charlie, cả hai kênh **UDT/RUSD** 10000 đơn vị, do hai node khác nhau mở.
+- **Seed:** alice trả charlie 100 RUSD, định tuyến qua bob.
+- **Expect:** `status: succeeded`, `routeHops: 1`.
+- **Kết quả thật (2026-11-28, FNN 0.9.1):** **Success**. Hai lần `mint_udt` (cho alice và bob) cùng một script. Trước thay đổi này mỗi node tự phát hành token riêng (args = lock hash của chính node), nên hai kênh mang hai token khác nhau và thanh toán nhiều hop không tìm được đường.
 
 ### `hold-invoice-settle`
 - **Topology:** member → hub → organizer (mỗi kênh 1000 CKB).

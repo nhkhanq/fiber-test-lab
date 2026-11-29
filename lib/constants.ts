@@ -15,7 +15,6 @@ export type ExitCode = (typeof EXIT_CODES)[keyof typeof EXIT_CODES];
 export const SHANNON_PER_CKB = 100_000_000n;
 
 export const MIN_CHANNEL_CAPACITY_CKB = 100;
-export const MIN_CHANNEL_RESERVE_CKB = 99;
 
 export const RUNS_DIR = ".fiber-lab/runs";
 export const WORK_DIR = ".fiber-lab/work"; // compose files are materialized per run-id
@@ -46,7 +45,10 @@ export const FNN_WATCHTOWER_CHECK_INTERVAL_SECONDS = 2;
 
 export const RECOMMENDED_MAX_NODES = 3;
 
-export const GENESIS_SIMPLE_UDT_INDEX = 8;
+/** Fiber's contracts, deployed by a transaction rather than baked into genesis: a browser node
+ *  builds genesis from the chain spec and cannot read files. */
+export const FIBER_CONTRACTS = ["auth", "funding-lock", "commitment-lock", "simple_udt"] as const;
+export const FIBER_CONTRACTS_DIR = "/fiber-scripts";
 
 export const UDT_ASSET = "RUSD" as const; // scenario asset name mapped to simple_udt
 
@@ -57,4 +59,16 @@ export const DEV_FUNDED_KEYS = [
   "4444444444444444444444444444444444444444444444444444444444444444",
   "5555555555555555555555555555555555555555555555555555555555555555",
   "6666666666666666666666666666666666666666666666666666666666666666",
+  "7777777777777777777777777777777777777777777777777777777777777777",
+  "8888888888888888888888888888888888888888888888888888888888888888",
+  "9999999999999999999999999999999999999999999999999999999999999999",
+  "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+  "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+  "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
 ];
+
+/** The well-known CKB dev-chain key that owns the genesis faucet cell. It deploys the contracts
+ *  and issues the run's one RUSD. Worthless anywhere but a devnet. */
+export const DEV_FAUCET_KEY = "d00c06bfd800d27397002dca6fb0993d5ba6399b4238b2f29ee9deb97593d2bc";

@@ -1,0 +1,22 @@
+name: rusd-two-hop
+description: Alice pays Charlie in RUSD through Bob, over two UDT channels opened by different nodes
+tags: [udt, routing, payment]
+nodes: [alice, bob, charlie]
+channels:
+  - from: alice
+    to: bob
+    capacity: 10000
+    asset: RUSD
+  - from: bob
+    to: charlie
+    capacity: 10000
+    asset: RUSD
+seed:
+  - action: send_payment
+    from: alice
+    to: charlie
+    amount: 100
+    asset: RUSD
+expect:
+  status: succeeded
+  routeHops: 1

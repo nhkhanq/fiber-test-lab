@@ -1,4 +1,4 @@
-import { CkbChain } from "../ckb/chain";
+import { CkbChain, type GenesisFacts } from "../ckb/chain";
 import type { GlobalConfig } from "../config";
 import { CKB_SERVICE, EXIT_CODES } from "../constants";
 import { CliError } from "../errors";
@@ -47,9 +47,22 @@ export async function attachRuntime(scenario: Scenario, store: RunLogStore, conf
   }
   const chain = new CkbChain({ endpoint: ckbEndpoint, blockIntervalMs: config.blockIntervalMs, logger: store.recordRpc });
   const client = new FiberClient({ endpoints: endpointsOf(log), logger: store.recordRpc });
-  const runtime = new ScenarioRuntime({ scenario, client, chain, genesis: await chain.genesis(), store, config, runId: log.runId });
+  const runtime = new ScenarioRuntime({ scenario, client, chain, genesis: chainFacts(log), store, config, runId: log.runId });
   await runtime.init();
   return runtime;
+}
+
+/** The contracts were deployed once, by `up`; a later command finds them in its run-log. */
+export function chainFacts(log: RunLog): GenesisFacts {
+  const ready = log.steps.find((s) => s.action === "chain_ready");
+  const facts = (ready?.result as { facts?: GenesisFacts } | null)?.facts;
+  if (facts?.fundingLock === undefined) {
+    throw new CliError(
+      `Run ${log.runId} has no deployed contracts in its run-log — it predates this version. Start a new run with \`fiber-lab up\`.`,
+      EXIT_CODES.validation,
+    );
+  }
+  return facts;
 }
 
 /** The run a control command acts on: the one named, or the most recent still up. */
