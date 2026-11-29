@@ -13,4 +13,5 @@ export const {
   expectInvoiceStatus,
   expectOnchainCapacity,
   subscribePayments,
+  chainSpec,
 } = kit;

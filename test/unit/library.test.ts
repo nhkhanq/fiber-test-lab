@@ -58,6 +58,16 @@ describe("project configuration", () => {
   });
 });
 
+const FACTS = {
+  hash: "0xg",
+  secp256k1DepGroup: { txHash: "0xd", index: 0 },
+  auth: { codeHash: "0xa", txHash: "0xt", index: 0 },
+  fundingLock: { codeHash: "0xf", txHash: "0xt", index: 1 },
+  commitmentLock: { codeHash: "0xm", txHash: "0xt", index: 2 },
+  simpleUdt: { codeHash: "0xc", txHash: "0xt", index: 3 },
+  rusd: { code_hash: "0xc", hash_type: "data", args: "0xissuer" },
+};
+
 function log(overrides: object = {}) {
   return RunLogSchema.parse({
     runId: "r1",
@@ -68,7 +78,7 @@ function log(overrides: object = {}) {
     versions: { fnn: "0.9.1", ckb: "0.207.0" },
     nodes: [
       { name: "ckb", container: "c", endpoint: "http://127.0.0.1:1" },
-      { name: "alice", container: "a", endpoint: "http://127.0.0.1:2" },
+      { name: "alice", container: "a", endpoint: "http://127.0.0.1:2", p2pPort: 4 },
       { name: "bob-2", container: "b", endpoint: "http://127.0.0.1:3" },
     ],
     steps: [
@@ -76,7 +86,7 @@ function log(overrides: object = {}) {
         action: "chain_ready",
         at,
         result: {
-          facts: { hash: "0xg", simpleUdt: { codeHash: "0xc", txHash: "0xt", index: 8 }, secp256k1DepGroup: { txHash: "0xd", index: 0 } },
+          facts: FACTS,
         },
       },
     ],
@@ -101,15 +111,14 @@ describe("describing a run to another program", () => {
   it("collects endpoints, identity and devnet facts from the run-log", () => {
     const environment = describeEnvironment(log());
     expect(environment).toMatchObject({ runId: "r1", status: "completed", versions: { fnn: "0.9.1" } });
-    expect(environment.ckb).toEqual({
-      rpc: "http://127.0.0.1:1",
-      genesis: { hash: "0xg", simpleUdt: { codeHash: "0xc", txHash: "0xt", index: 8 }, secp256k1DepGroup: { txHash: "0xd", index: 0 } },
-    });
+    expect(environment.ckb).toEqual({ rpc: "http://127.0.0.1:1", genesis: FACTS });
+    expect(environment.rusd).toEqual(FACTS.rusd);
     expect(environment.nodes.alice).toEqual({
       name: "alice",
       rpc: "http://127.0.0.1:2",
       pubkey: "02aa",
       address: "/dns4/alice/tcp/8228/p2p/Qm",
+      wsAddress: "/ip4/127.0.0.1/tcp/4/ws/p2p/Qm",
       lock: { code_hash: "0x9b", hash_type: "type", args: "0xf9" },
       privateKey: `0x${"11".repeat(32)}`,
     });
@@ -128,6 +137,8 @@ describe("describing a run to another program", () => {
     expect(text).toContain("FIBER_LAB_CKB_RPC=http://127.0.0.1:1\n");
     expect(text).toContain("FIBER_LAB_NODE_ALICE_PUBKEY=02aa\n");
     expect(text).toContain("FIBER_LAB_NODE_BOB_2_RPC=http://127.0.0.1:3\n");
+    expect(text).toContain("FIBER_LAB_NODE_ALICE_WS=/ip4/127.0.0.1/tcp/4/ws/p2p/Qm\n");
+    expect(text).toContain("FIBER_LAB_RUSD_ARGS=0xissuer\n");
     expect(text.split("\n").filter(Boolean).every((l) => /^[A-Z0-9_]+=/.test(l))).toBe(true);
   });
 });

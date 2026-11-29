@@ -74,8 +74,10 @@
     "zod": "^4.4.3"
   },
   "devDependencies": {
+    "@nervosnetwork/fiber-js": "0.9.1",
     "@types/node": "^20.19.0",
     "@types/ws": "^8.18.1",
+    "playwright": "1.57.0",
     "typescript": "^5.9.3",
     "vitest": "^2.1.9"
   }

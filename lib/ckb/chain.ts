@@ -1,13 +1,34 @@
-import { ccc } from "@ckb-ccc/core";
-import { CKB_SERVICE, GENESIS_SIMPLE_UDT_INDEX } from "../constants";
+import { CKB_SERVICE } from "../constants";
 import { jsonRpcCall, type RpcLogger } from "../fiber/jsonRpc";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-export interface GenesisFacts {
+export interface DeployedCell {
+  codeHash: string;
+  txHash: string;
+  index: number;
+}
+
+export interface UdtScript {
+  code_hash: string;
+  hash_type: "data";
+  args: string;
+}
+
+/** What block 0 gives the lab. */
+export interface GenesisBlockFacts {
   hash: string;
-  simpleUdt: { codeHash: string; txHash: string; index: number };
   secp256k1DepGroup: { txHash: string; index: number };
+}
+
+/** Everything a node, or a client, needs to use the run's chain: block 0, the deployed Fiber
+ *  contracts, and the run's one RUSD. */
+export interface GenesisFacts extends GenesisBlockFacts {
+  simpleUdt: DeployedCell;
+  auth: DeployedCell;
+  fundingLock: DeployedCell;
+  commitmentLock: DeployedCell;
+  rusd: UdtScript;
 }
 
 export interface LockScript {
@@ -21,18 +42,13 @@ interface GenesisBlock {
   transactions: { hash: string; outputs_data: string[] }[];
 }
 
-export function parseGenesis(block: GenesisBlock): GenesisFacts {
+export function parseGenesis(block: GenesisBlock): GenesisBlockFacts {
   const cellbase = block.transactions[0];
   const depGroups = block.transactions[1];
-  const udtData = cellbase?.outputs_data[GENESIS_SIMPLE_UDT_INDEX];
-  if (!cellbase || !depGroups || !udtData) {
+  if (!cellbase || !depGroups) {
     throw new Error("Genesis block does not have the expected cellbase and dep-group transactions");
   }
-  return {
-    hash: block.header.hash,
-    simpleUdt: { codeHash: ccc.hashCkb(udtData), txHash: cellbase.hash, index: GENESIS_SIMPLE_UDT_INDEX },
-    secp256k1DepGroup: { txHash: depGroups.hash, index: 0 },
-  };
+  return { hash: block.header.hash, secp256k1DepGroup: { txHash: depGroups.hash, index: 0 } };
 }
 
 export interface CkbChainOptions {
@@ -143,7 +159,7 @@ export class CkbChain {
     return res === null ? 0n : BigInt(res.capacity);
   }
 
-  async genesis(): Promise<GenesisFacts> {
+  async genesis(): Promise<GenesisBlockFacts> {
     return parseGenesis(await this.call<GenesisBlock>("get_block_by_number", ["0x0"]));
   }
 }

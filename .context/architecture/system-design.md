@@ -21,7 +21,7 @@ tags: [typescript, docker-compose, fiber-node, ckb-devnet, cli, testing, local]
 | Underlying docker infrastructure | **fork of `fiber-demo-startup`** (`demo-0.8`) | Already dockerizes the CKB dev chain + several FNN nodes + a transfer container — no need to build from scratch (see section 2b) |
 | Container orchestration | Docker + Docker Compose (v2, `docker compose`) | Orchestrates N Fiber nodes + the CKB dev chain, isolated on an internal network |
 | Fiber node | The official FNN binary (pinned version) — image from demo-startup | A REAL node, not a protocol simulation — test results reflect real behavior |
-| CKB devnet | A self-built CKB dev chain (`nervos/ckb:v0.207.0` image + a baked `dev.toml` genesis) | A local devnet, funded via **genesis pre-funding** (6 fixed keys, 10 billion CKB per node), with no miner by default: the lab mines through `generate_block` — NOT using offckb/a transfer container. Compatible with the offckb 0.4.7 convention. |
+| CKB devnet | A self-built CKB dev chain (`nervos/ckb:v0.207.0` image + a baked `dev.toml` genesis) | A local devnet, funded via **genesis pre-funding** (14 fixed keys, 10 billion CKB per node; Fiber contracts deployed by a transaction at `chain_ready`), with no miner by default: the lab mines through `generate_block` — NOT using offckb/a transfer container. Compatible with the offckb 0.4.7 convention. |
 | Calling Fiber RPC | `@ckb-ccc/fiber` (the official SDK) | The SDK recommended by the hackathon, avoids hand-writing raw JSON-RPC |
 | Test framework | Vitest | Lightweight, fast, used for `test-kit` and example tests |
 | Storing the run-log | A JSON file (fs) | Short data lifecycle — no need for Postgres (see section 8) |
@@ -158,7 +158,7 @@ A project using the package adds a third layer, `fiber-lab.config.json` in its w
 4. orchestrator.ts builds or reuses the versioned images and generates dynamic compose: N fnn services
    (alice/bob/carol) + 1 CKB devnet, all on network flab_<run-id>, container names prefixed by the run-id
 5. docker compose up -d ckb -> wait for it to be healthy, read block 0 for the genesis hashes, mine one block
-6. write each node's config (needs those hashes); accounts are funded by genesis (6 fixed keys baked into dev.toml)
+6. write each node's config (needs those hashes); accounts are funded by genesis (14 fixed keys baked into dev.toml); the Fiber contracts are deployed by a faucet transaction before the configs are written
 7. docker compose up -d -> wait for each node's healthcheck to pass (poll node_info)
 8. runtime.ts reads the `channels` section -> calls open_channel alice->bob, bob->carol,
    mines until both sides report the channel READY (poll list_channels)

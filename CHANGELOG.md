@@ -4,6 +4,32 @@ Versions follow [semver](https://semver.org/). Every release pins one FNN releas
 [`docs/releasing.md`](docs/releasing.md) has the rule. Verification results only hold for the pinned
 FNN and `@ckb-ccc/fiber` versions recorded in [`docs/scenario-catalog.md`](docs/scenario-catalog.md).
 
+## Unreleased
+
+### Added
+
+- **Browser Fiber nodes.** A fiber-js node can join a run as a peer of the lab's nodes.
+  `ctx.startBrowserHost` serves a cross-origin-isolated page with fiber-js and the run's CKB RPC on one
+  origin, `ctx.browserNode` returns the config, chain spec and funded keys to start it with, and
+  `ctx.wsAddress` the address it dials. Each node's P2P port is mapped to `127.0.0.1`, recorded in the
+  run-log as `p2pPort`, and printed by `fiber-lab env` as `wsAddress`. `ctx.mineUntil` mines until a
+  condition holds. `test/browser-node.test.ts` runs a node in headless Chromium that opens a CKB and a
+  RUSD channel and pays over each.
+- **Up to fourteen nodes.** Genesis funds fourteen accounts instead of six. `maxNodesPerScenario` still
+  defaults to five.
+- **`rusd-two-hop`**, a RUSD payment routed across two UDT channels opened by different nodes, and
+  `ctx.rusd` / `ctx.mintRusd`. `fiber-lab env` prints the run's RUSD.
+
+### Changed
+
+- **The Fiber contracts are deployed by a transaction** from the dev-chain faucet during `chain_ready`,
+  instead of being baked into genesis, and nodes find them through `fiber.scripts`. A browser node
+  cannot build a genesis that loads files. The genesis hash changes, and a run-log written by an earlier
+  version cannot be attached to by control commands. The FNN image no longer downloads the contracts.
+- **One RUSD per run.** Every `mint_udt` is issued by the faucet, so all nodes hold the same token. Before,
+  each node issued its own, and a RUSD payment across channels opened by different nodes found no route.
+  The `mint_udt` step's `amount` is now a decimal string.
+
 ## 1.2.0
 
 Pins FNN 0.9.1. `1.3.0-rc.2`, on the `next` tag, is the same code pinned to FNN 0.10.0-rc2.

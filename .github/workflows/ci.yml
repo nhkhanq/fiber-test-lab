@@ -100,7 +100,8 @@ jobs:
 
   test-kit:
     needs: images
-    runs-on: ubuntu-latest
+    # Playwright 1.57 cannot install Chromium dependencies on ubuntu-latest (26.04).
+    runs-on: ubuntu-24.04
     continue-on-error: ${{ matrix.experimental }}
     strategy:
       fail-fast: false
@@ -116,6 +117,7 @@ jobs:
         with:
           fnn-version: ${{ matrix.fnn }}
           prepare-only: "true"
+      - run: npx playwright install --with-deps chromium
       - run: npm run test:integration
         env:
           FIBER_LAB_FNN_VERSION: ${{ matrix.fnn }}

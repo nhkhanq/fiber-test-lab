@@ -1,4 +1,5 @@
-import type { GenesisFacts, LockScript } from "../ckb/chain";
+import type { GenesisFacts, LockScript, UdtScript } from "../ckb/chain";
+import { wsAddress } from "../fiber/browser";
 import { CKB_SERVICE, DEV_FUNDED_KEYS } from "../constants";
 import type { RunLog } from "../runlog/store";
 
@@ -7,6 +8,8 @@ export interface EnvironmentNode {
   rpc: string | null;
   pubkey: string | null;
   address: string | null;
+  /** The node seen from this machine, over WebSocket: what a browser node dials. */
+  wsAddress: string | null;
   lock: LockScript | null;
   /** The node's funded devnet key: public knowledge, and worthless anywhere but this devnet. */
   privateKey: string | null;
@@ -20,6 +23,8 @@ export interface Environment {
   status: RunLog["status"];
   versions: { fnn: string; ckb: string } | null;
   ckb: { rpc: string | null; genesis: GenesisFacts | null };
+  /** The run's one RUSD: every node holds the same token. */
+  rusd: UdtScript | null;
   nodes: Record<string, EnvironmentNode>;
 }
 
@@ -42,9 +47,12 @@ export function describeEnvironment(log: RunLog): Environment {
       rpc: node.endpoint,
       pubkey: info?.pubkey ?? null,
       address: info?.addresses?.find((a) => a.startsWith("/dns4/")) ?? null,
+      wsAddress: null,
       lock: info?.default_funding_lock_script ?? null,
       privateKey: DEV_FUNDED_KEYS[index] === undefined ? null : `0x${DEV_FUNDED_KEYS[index]}`,
     };
+    const announced = nodes[node.name]!.address;
+    if (announced !== null && typeof node.p2pPort === "number") nodes[node.name]!.wsAddress = wsAddress(announced, node.p2pPort);
   });
 
   return {
@@ -54,6 +62,7 @@ export function describeEnvironment(log: RunLog): Environment {
     status: log.status,
     versions: log.versions ?? null,
     ckb: { rpc: log.nodes.find((n) => n.name === CKB_SERVICE)?.endpoint ?? null, genesis: chainReady?.facts ?? null },
+    rusd: chainReady?.facts?.rusd ?? null,
     nodes,
   };
 }
@@ -62,10 +71,20 @@ const envName = (node: string) => node.toUpperCase().replace(/[^A-Z0-9]/g, "_");
 
 /** The same facts as `KEY=value` lines, for a shell, a dotenv loader or a Makefile. */
 export function renderDotenv(env: Environment): string {
-  const lines = [`FIBER_LAB_RUN_ID=${env.runId}`, `FIBER_LAB_CKB_RPC=${env.ckb.rpc ?? ""}`];
+  const lines = [
+    `FIBER_LAB_RUN_ID=${env.runId}`,
+    `FIBER_LAB_CKB_RPC=${env.ckb.rpc ?? ""}`,
+    `FIBER_LAB_RUSD_CODE_HASH=${env.rusd?.code_hash ?? ""}`,
+    `FIBER_LAB_RUSD_ARGS=${env.rusd?.args ?? ""}`,
+  ];
   for (const node of Object.values(env.nodes)) {
     const prefix = `FIBER_LAB_NODE_${envName(node.name)}`;
-    lines.push(`${prefix}_RPC=${node.rpc ?? ""}`, `${prefix}_PUBKEY=${node.pubkey ?? ""}`, `${prefix}_PRIVATE_KEY=${node.privateKey ?? ""}`);
+    lines.push(
+      `${prefix}_RPC=${node.rpc ?? ""}`,
+      `${prefix}_PUBKEY=${node.pubkey ?? ""}`,
+      `${prefix}_PRIVATE_KEY=${node.privateKey ?? ""}`,
+      `${prefix}_WS=${node.wsAddress ?? ""}`,
+    );
   }
   return `${lines.join("\n")}\n`;
 }
